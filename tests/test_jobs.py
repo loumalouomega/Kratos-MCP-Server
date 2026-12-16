@@ -114,7 +114,9 @@ def test_isolated_start_writes_manifest_and_snapshot(tmp_path, snapshot_environm
     manifest = json.loads((job_dir / "manifest.json").read_text())
     assert manifest["version"] == 1
     assert manifest["isolate"] is True
-    assert manifest["analysis_overrides"] == {"analysis_type": None, "analysis_class": None}
+    assert manifest["analysis_overrides"] == {
+        "analysis_type": None, "analysis_class": None,
+        "use_case_driver": False, "driver": None}
     assert manifest["input_hashes"]["ProjectParameters.json"]
     assert (job_dir / "snapshot" / "Materials.json").is_file()
     assert Path(meta.case_dir) == job_dir / "execution"

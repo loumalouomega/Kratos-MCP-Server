@@ -23,6 +23,7 @@ def register(mcp) -> None:
         external_inputs: dict[str, str] | None = None,
         mpi_ranks: int | None = None,
         omp_threads: int | None = None,
+        use_case_driver: bool = False,
     ) -> dict[str, Any]:
         """Start a Kratos simulation as a background job and return its
         job_id. The analysis class is taken from the 'analysis_stage' key in
@@ -45,11 +46,22 @@ def register(mcp) -> None:
         (solver_type 'partitioned', see create_fsi_project) cases are detected
         automatically; CoSimulation needs KratosCoSimulationApplication and FSI
         needs KratosFSIApplication (plus fluid, structural, mesh-moving and
-        mapping applications)."""
+        mapping applications).
+
+        use_case_driver=True instead executes the case's own MainKratos*.py
+        driver as __main__ (the driver's dispatch then owns single-stage,
+        orchestrator and coupled cases alike), so everything a standalone
+        `python MainKratos.py` launch does first — KKSS convergence-monitor
+        installation, cooperative-stop handling, application checks — also
+        happens for background jobs. It requires the default
+        ProjectParameters.json, refuses to combine with analysis_type/
+        analysis_class, and fails before creating a job when the case holds
+        no driver script (or several, none named MainKratos.py)."""
         try:
             meta = await anyio.to_thread.run_sync(lambda: jobs.start(
                 case_dir, parameters_file, analysis_type, analysis_class,
-                isolate, external_inputs, mpi_ranks, omp_threads))
+                isolate, external_inputs, mpi_ranks, omp_threads,
+                use_case_driver=use_case_driver))
         except (RuntimeError, FileNotFoundError, ValueError) as exc:
             return {"error": str(exc)}
 

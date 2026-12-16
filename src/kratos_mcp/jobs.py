@@ -291,13 +291,29 @@ def _prepare_isolated_case(case: Path, parameters_file: str, job_dir: Path,
     return snapshot, execution, hashes
 
 
+def find_case_driver(case: Path) -> str:
+    """Resolve the case's driver script name ('MainKratos*.py' in the case
+    directory). Exactly one match wins; with several, an exact
+    'MainKratos.py' wins; anything else is ambiguous and refused."""
+    matches = sorted(p.name for p in case.glob("MainKratos*.py") if p.is_file())
+    if not matches:
+        raise ValueError(
+            f"use_case_driver=True but no MainKratos*.py driver script exists in {case}")
+    if len(matches) == 1 or "MainKratos.py" in matches:
+        return "MainKratos.py" if "MainKratos.py" in matches else matches[0]
+    raise ValueError(
+        f"use_case_driver=True but {case} holds several driver scripts "
+        f"({', '.join(matches)}) and none is named MainKratos.py; refusing to guess")
+
+
 def _manifest(env: kratos_env.KratosEnv, *, case: Path, execution: Path,
               parameters_file: str, command: list[str], isolate: bool,
               hashes: dict[str, str] | None, analysis_type: str | None,
               analysis_class: str | None,
               external_inputs: dict[str, str] | None = None,
               mpi: dict[str, Any] | None = None,
-              omp_threads: int | None = None) -> dict[str, Any]:
+              omp_threads: int | None = None,
+              driver: str | None = None) -> dict[str, Any]:
     return {
         "version": _MANIFEST_VERSION,
         "created_at": time.time(),
@@ -307,9 +323,12 @@ def _manifest(env: kratos_env.KratosEnv, *, case: Path, execution: Path,
         "isolate": isolate,
         "analysis_type": analysis_type,
         "analysis_class": analysis_class,
+        "driver": driver,
         "analysis_overrides": {
             "analysis_type": analysis_type,
             "analysis_class": analysis_class,
+            "use_case_driver": driver is not None,
+            "driver": driver,
         },
         "external_inputs": {str(source): str(destination)
                             for source, destination in (external_inputs or {}).items()},
@@ -368,6 +387,7 @@ def start(
     external_inputs: dict[str, str] | None = None,
     mpi_ranks: int | None = None,
     omp_threads: int | None = None,
+    use_case_driver: bool = False,
     *,
     _job_id: str | None = None,
     _defer_launch: bool = False,
@@ -376,7 +396,10 @@ def start(
 
     With `mpi_ranks` the runner is wrapped in an MPI launcher; the launcher
     leads the job's process group, so cancellation reaches every rank.
-    `omp_threads` sets OMP_NUM_THREADS/MKL_NUM_THREADS for the run."""
+    `omp_threads` sets OMP_NUM_THREADS/MKL_NUM_THREADS for the run.
+    `use_case_driver` runs the case's own MainKratos*.py as __main__ instead
+    of dispatching to an analysis class, so everything a standalone launch
+    does first (convergence monitors, cooperative stop, flushing) happens."""
     env = kratos_env.resolve()
     if not kratos_env.is_available(env):
         raise RuntimeError("Kratos is not available; cannot start a simulation.")
@@ -392,6 +415,22 @@ def start(
     # job directory: a missing MPI runtime must not leave a failed job behind.
     mpi_launch.validate_request(_read_case_parameters(case, parameters_file),
                                 mpi_ranks, omp_threads)
+
+    # Resolve (and validate) the case driver BEFORE creating any job
+    # directory, like the MPI probe above: a refused driver request must
+    # not leave a failed job behind.
+    driver_name: str | None = None
+    if use_case_driver:
+        if analysis_type or analysis_class:
+            raise ValueError(
+                "use_case_driver cannot be combined with analysis_type/analysis_class: "
+                "the case driver selects its own analysis stage")
+        if parameters_file != "ProjectParameters.json":
+            raise ValueError(
+                "use_case_driver requires the default ProjectParameters.json: "
+                "case drivers read that fixed filename themselves")
+        driver_name = find_case_driver(case)
+
     mpi: dict[str, Any] | None = None
     if mpi_ranks is not None:
         if _defer_launch:
@@ -423,6 +462,8 @@ def start(
             cmd += ["--analysis-type", analysis_type]
         if analysis_class:
             cmd += ["--analysis-class", analysis_class]
+        if driver_name:
+            cmd += ["--driver", driver_name]
         if mpi is not None:
             rank_logs = job_dir / "ranks"
             rank_logs.mkdir()
@@ -434,7 +475,7 @@ def start(
                              isolate=isolate, hashes=hashes,
                              analysis_type=analysis_type, analysis_class=analysis_class,
                              external_inputs=external_inputs, mpi=mpi,
-                             omp_threads=omp_threads)
+                             omp_threads=omp_threads, driver=driver_name)
         (job_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     except (OSError, ValueError, RuntimeError) as exc:
         meta = JobMeta(
@@ -460,7 +501,7 @@ def start(
             extra={"supervised": True, "original_case_dir": str(case),
                    "execution_case_dir": str(execution),
                    "snapshot_dir": str(snapshot) if snapshot else None,
-                   "analysis_class": analysis_class,
+                   "analysis_class": analysis_class, "driver": driver_name,
                    "manifest": str(job_dir / "manifest.json")})
         _write_meta(job_dir, meta)
         return meta
@@ -483,6 +524,7 @@ def start(
             state="failed", returncode=None, created_at=time.time(),
             finished_at=time.time(), analysis_type=analysis_type,
             extra={"launch_error": str(exc), "mpi": mpi, "omp_threads": omp_threads,
+                   "driver": driver_name,
                    "original_case_dir": str(case),
                    "execution_case_dir": str(execution),
                    "snapshot_dir": str(snapshot) if snapshot else None,
@@ -499,7 +541,7 @@ def start(
         started_at=time.time(), analysis_type=analysis_type,
         extra={"original_case_dir": str(case), "execution_case_dir": str(execution),
                "snapshot_dir": str(snapshot) if snapshot else None,
-               "analysis_class": analysis_class,
+               "analysis_class": analysis_class, "driver": driver_name,
                "mpi": mpi, "omp_threads": omp_threads,
                "manifest": str(job_dir / "manifest.json")},
     )
@@ -636,7 +678,8 @@ def rerun(job_id: str) -> JobMeta:
                 old.extra.get("analysis_class") or manifest.get("analysis_class"),
                 isolate=True,
                 mpi_ranks=previous_mpi["ranks"] if previous_mpi else None,
-                omp_threads=manifest.get("omp_threads") or old.extra.get("omp_threads"))
+                omp_threads=manifest.get("omp_threads") or old.extra.get("omp_threads"),
+                use_case_driver=bool(manifest.get("driver") or old.extra.get("driver")))
     new_dir = _job_dir(new.job_id)
     new.extra["rerun_of"] = job_id
     new.extra["original_case_dir"] = manifest.get("original_case_dir", old.case_dir)
