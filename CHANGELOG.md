@@ -3,6 +3,30 @@
 Notable changes to Kratos MCP Server. Historical entries are reconstructed
 from repository tags and diffs; dates are the tagged commits' dates.
 
+## Unreleased
+
+### Added
+
+- **`run_simulation(use_case_driver=true)`** runs the case's own
+  `MainKratos*.py` driver as `__main__` instead of instantiating an analysis
+  class in the runner, so everything a standalone launch does first (KKSS
+  convergence-monitor installation, cooperative-stop handling, output
+  flushing) also happens for background jobs, and the driver owns dispatch
+  for single-stage, orchestrator and coupled cases. Requires the default
+  `ProjectParameters.json`, refuses to combine with
+  `analysis_type`/`analysis_class`, and fails before creating a job when the
+  case holds no driver script (or several, none named `MainKratos.py`). The
+  driver name rides the job manifest, so `job_rerun` reproduces the mode.
+
+### Fixed
+
+- **Analysis-stage discovery no longer selects Kratos' deprecated
+  `FSIAnalysis` stub.** Discovery now prefers the class its module name
+  implies (`fsi_analysis` → `FsiAnalysis`, `rans_analysis` → `RANSAnalysis`)
+  and otherwise excludes known deprecated shims, instead of taking the
+  longest MRO — the FSIApplication stub subclassed the real class with a
+  no-initialising `__init__`, so a discovered stub crashed the run.
+
 ## 0.10.0 — 2026-10-24
 
 ### Security

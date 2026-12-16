@@ -21,6 +21,19 @@ Start a simulation job.
 | `external_inputs` | object? | when isolating, map absolute source files to relative destinations inside the snapshot |
 | `mpi_ranks` | int? | launch under an MPI launcher with this many ranks (requires `problem_data.parallel_type: "MPI"`) |
 | `omp_threads` | int? | set `OMP_NUM_THREADS`/`MKL_NUM_THREADS` for the run |
+| `use_case_driver` | boolean | execute the case's own `MainKratos*.py` as `__main__` instead of dispatching to an analysis class (default `false`); see below |
+
+With `use_case_driver=true` the runner executes the case directory's driver
+script (`MainKratos.py`, or the sole `MainKratos*.py` when no exact-name file
+exists) as `__main__`, so everything a standalone `python MainKratos.py`
+launch does first — KKSS's convergence-monitor installation, cooperative-stop
+handling, flushing — also happens for background jobs, and the driver owns
+dispatch for single-stage, orchestrator and coupled cases alike. It requires
+the default `ProjectParameters.json`, cannot combine with
+`analysis_type`/`analysis_class`, and fails before creating a job when the
+case holds no driver script (or several, none named `MainKratos.py`). The
+driver name is recorded in the job manifest, so `job_rerun` reproduces the
+same launch mode. Output indexing (`result-index.json`) still applies.
 
 The analysis class is normally resolved from the `analysis_stage` key that
 our templates write into ProjectParameters.json, falling back to inference

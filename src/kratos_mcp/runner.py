@@ -48,6 +48,22 @@ _SOLVER_TYPE_HINTS = [
 ]
 
 
+# Deprecated backwards-compatibility shims: subclasses named like the class
+# they forward to, with a longer MRO and an __init__ that does not initialise
+# the stage. FSIApplication's FSIAnalysis(FsiAnalysis) is the known case.
+_DEPRECATED_ANALYSIS_SHIMS = {"FSIAnalysis"}
+
+
+def _expected_analysis_class_name(module_path: str) -> str:
+    """The class name a 'module.path' convention implies: title-case each
+    underscore segment ('fsi_analysis' -> 'FsiAnalysis'), with acronym
+    stages spelled as Kratos spells them ('rans_analysis' -> 'RANSAnalysis').
+    This is the same derivation the generated MainKratos.py drivers use."""
+    tail = module_path.rsplit(".", 1)[-1]
+    return {"rans_analysis": "RANSAnalysis"}.get(
+        tail, "".join(part.title() for part in tail.split("_")))
+
+
 def find_analysis_class_in_module(module_path: str):
     """Locate the AnalysisStage subclass defined in a module.
 
@@ -63,8 +79,43 @@ def find_analysis_class_in_module(module_path: str):
     ]
     if not candidates:
         raise RuntimeError(f"No *Analysis class found in module '{module_path}'")
-    candidates.sort(key=lambda c: len(c.__mro__), reverse=True)
-    return candidates[0]
+    expected = _expected_analysis_class_name(module_path)
+    for candidate in candidates:
+        if candidate.__name__ == expected:
+            return candidate
+    pool = [c for c in candidates if c.__name__ not in _DEPRECATED_ANALYSIS_SHIMS] or candidates
+    pool.sort(key=lambda c: len(c.__mro__), reverse=True)
+    return pool[0]
+
+
+def run_driver(driver_path, parameters_file: str) -> int:
+    """Execute a case's own driver script as __main__ and return its exit code.
+
+    The driver's top level and __main__ block do whatever a standalone
+    launch would do first — application checks, convergence-monitor
+    installation, cooperative-stop handling — none of which a runner that
+    instantiates the analysis class directly can reproduce. sys.argv is
+    [driver, parameters_file]: KKSS drivers ignore argv and read the fixed
+    ProjectParameters.json, while Kratos test-style drivers accept an
+    optional parameters-file argument.
+    """
+    import runpy
+
+    argv = sys.argv
+    sys.argv = [str(driver_path), parameters_file]
+    try:
+        runpy.run_path(str(driver_path), run_name="__main__")
+    except SystemExit as exc:
+        code = exc.code
+        if code is None:
+            return 0
+        if isinstance(code, int):
+            return code
+        print(code, file=sys.stderr)
+        return 1
+    finally:
+        sys.argv = argv
+    return 0
 
 
 def detect_analysis_type(parameters) -> str:
@@ -185,6 +236,11 @@ def main() -> int:
         "--analysis-class", default=None,
         help="Fully qualified 'module:Class' overriding the built-in dispatch map",
     )
+    parser.add_argument(
+        "--driver", default=None,
+        help="Case driver script (e.g. MainKratos.py) to execute as __main__ "
+             "instead of dispatching to an analysis class directly",
+    )
     ns = parser.parse_args()
 
     redirect_rank_output(ns.rank_log_dir)
@@ -194,6 +250,17 @@ def main() -> int:
 
     with open(ns.parameters) as f:
         parameters = KM.Parameters(f.read())
+
+    # Case-driver mode: the script owns dispatch (single-stage, orchestrator
+    # or coupled), so none of the built-in dispatch below applies. Output
+    # indexing is a pure observer of the process classes, so it still runs.
+    if ns.driver:
+        if is_serial_openmp(parameters):
+            reset_output_indexes()
+            install_output_indexes(KM)
+        driver_path = os.path.abspath(ns.driver)
+        print(f"Running case driver: {ns.driver}", flush=True)
+        return run_driver(driver_path, ns.parameters)
 
     # Multi-stage case: an 'orchestrator' + 'stages' pair is driven by Kratos'
     # native orchestrator (Project + registry-resolved orchestrator class),
