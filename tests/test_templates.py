@@ -131,3 +131,88 @@ def test_validate_case_files_detects_bad_model_part(tmp_path):
     result = scaffold.validate_case_files(tmp_path, deep=False)
     assert not result["valid"]
     assert any("nonexistent" in i for i in result["issues"])
+
+
+def _scaffold_tools():
+    tools = {}
+
+    class FakeMCP:
+        def tool(self, *a, **k):
+            def deco(fn):
+                tools[fn.__name__] = fn
+                return fn
+            return deco
+
+    scaffold.register(FakeMCP())
+    return tools
+
+
+def test_phase1_new_bc_kinds_and_per_component_constraints(tmp_path):
+    from kratos_mcp import mdpa
+
+    tools = _scaffold_tools()
+    pp = tmp_path / "ProjectParameters.json"
+    values = scaffold._resolve_values("structural_static", None)
+    pp.write_text(scaffold.render_template_file("structural_static", "ProjectParameters.json", values))
+    mdpa.create_rectangle_mesh(1.0, 0.2, 4, 2).write(tmp_path / "mesh.mdpa")
+
+    # Roller support: constrain Y only
+    out = tools["add_boundary_condition"](
+        str(pp), "fix_displacement", "Structure.bottom",
+        value=[0.0, 0.0, 0.0], constrained=[False, True, False],
+    )
+    assert "error" not in out
+    assert out["added"]["Parameters"]["constrained"] == [False, True, False]
+
+    # Load direction derived from mesh SubModelPart normal
+    out2 = tools["add_boundary_condition"](
+        str(pp), "line_load", "Structure.right",
+        modulus=1000.0, direction_from_part="normal",
+    )
+    assert "error" not in out2
+    d = out2["added"]["Parameters"]["direction"]
+    assert abs(abs(d[0]) - 1.0) < 1e-9 and abs(d[1]) < 1e-9
+
+    # Rotation, thermal face, no_slip, rbe2
+    for kind, mp in (
+        ("fix_rotation", "Structure.left"),
+        ("thermal_face", "Structure.top"),
+        ("no_slip", "Structure.top"),
+        ("rbe2", "Structure.right"),
+    ):
+        r = tools["add_boundary_condition"](str(pp), kind, mp)
+        assert "error" not in r, (kind, r)
+
+
+def test_phase1_new_output_formats(tmp_path):
+    tools = _scaffold_tools()
+    pp = tmp_path / "ProjectParameters.json"
+    values = scaffold._resolve_values("structural_static", None)
+    pp.write_text(scaffold.render_template_file("structural_static", "ProjectParameters.json", values))
+
+    for fmt, extra in (
+        ("vtu", {"file_format": "ascii", "output_path": "vtu_out"}),
+        ("ensight", {"file_format": "ascii", "output_path": "ensight_out"}),
+        ("gid", {"file_format": "GiD_PostAscii", "output_file": "gid_res"}),
+        ("line", {"position": [0, 0, 0], "end_position": [1, 0, 0], "sampling_points": 10}),
+        ("multiple_points", {"positions": [[0, 0, 0], [1, 0, 0]]}),
+        ("csv_points", {"positions": [[0, 0, 0], [1, 0, 0]]}),
+    ):
+        r = tools["add_output_process"](str(pp), format=fmt, variables=["DISPLACEMENT"], **extra)
+        assert "error" not in r, (fmt, r)
+
+    loaded = json.loads(pp.read_text())
+    assert "vtu_output" in loaded["output_processes"]
+    assert "ensight_output" in loaded["output_processes"]
+    assert "gid_output" in loaded["output_processes"]
+
+
+def test_phase1_runner_analysis_classes():
+    from kratos_mcp import runner
+
+    for key in (
+        "structural_load_stepping", "structural_prebuckling", "structural_adaptive",
+        "geomechanics", "rans", "shallow_water", "dem", "mpm", "optimization",
+    ):
+        assert key in runner.ANALYSIS_CLASSES
+
