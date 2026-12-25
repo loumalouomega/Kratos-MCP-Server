@@ -287,5 +287,528 @@
         "PRESSURE"
       ]
     }
+  },
+  "structural_nonlinear_static": {
+    "description": "Non-linear static structural analysis with load stepping and large displacements (Total Lagrangian)",
+    "analysis_type": "structural",
+    "model_part_name": "Structure",
+    "required_applications": [
+      "StructuralMechanicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_static_solver",
+    "default_element": "TotalLagrangianElement2D4N",
+    "default_condition": "LineLoadCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 1.0,
+      "time_step": 0.1,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "fix_model_part": "Structure.left",
+      "load_model_part": "Structure.right",
+      "load_modulus": "1.0e5*t",
+      "material_model_part": "Structure.domain",
+      "constitutive_law": "KirchhoffSaintVenantPlaneStrain2DLaw",
+      "young_modulus": 210000000000.0,
+      "poisson_ratio": 0.3,
+      "density": 7850.0,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "DISPLACEMENT",
+        "REACTION"
+      ]
+    }
+  },
+  "structural_beam_truss": {
+    "description": "3D beam / frame structural static analysis (Kratos 10.4+ LinearTimoshenkoBeamElement3D2N with rotation DOFs)",
+    "analysis_type": "structural",
+    "model_part_name": "Structure",
+    "required_applications": [
+      "StructuralMechanicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_static_solver",
+    "default_element": "LinearTimoshenkoBeamElement3D2N",
+    "default_condition": "PointLoadCondition3D1N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 3,
+      "end_time": 1.0,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "fix_model_part": "Structure.left",
+      "material_model_part": "Structure.domain",
+      "constitutive_law": "LinearElastic3DLaw",
+      "young_modulus": 210000000000.0,
+      "poisson_ratio": 0.3,
+      "density": 7850.0,
+      "cross_area": 0.01,
+      "i22": 8.333333333333334e-06,
+      "i33": 8.333333333333334e-06,
+      "torsional_inertia": 1.406e-05,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "DISPLACEMENT",
+        "ROTATION",
+        "REACTION"
+      ]
+    }
+  },
+  "structural_shell": {
+    "description": "3D shell structural static analysis (Kratos 10.4+ ShellThinElementCorotational3D3N with rotation DOFs and thickness)",
+    "analysis_type": "structural",
+    "model_part_name": "Structure",
+    "required_applications": [
+      "StructuralMechanicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_static_solver",
+    "default_element": "ShellThinElementCorotational3D3N",
+    "default_condition": "SurfaceLoadCondition3D3N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 3,
+      "end_time": 1.0,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "fix_model_part": "Structure.left",
+      "material_model_part": "Structure.domain",
+      "constitutive_law": "LinearElasticPlaneStress2DLaw",
+      "young_modulus": 210000000000.0,
+      "poisson_ratio": 0.3,
+      "density": 7850.0,
+      "thickness": 0.01,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "DISPLACEMENT",
+        "ROTATION",
+        "REACTION"
+      ]
+    }
+  },
+  "structural_contact": {
+    "description": "Structural contact analysis using mortar Augmented Lagrangian Method (ContactStructuralMechanicsApplication)",
+    "analysis_type": "structural",
+    "model_part_name": "Structure",
+    "required_applications": [
+      "StructuralMechanicsApplication",
+      "ContactStructuralMechanicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.ContactStructuralMechanicsApplication.contact_structural_mechanics_static_solver",
+    "default_element": "SmallDisplacementElement2D4N",
+    "default_condition": "LineLoadCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 1.0,
+      "time_step": 0.25,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "fix_model_part": "Structure.bottom",
+      "contact_model_part": "Structure.contact",
+      "contact_master_parts": [
+        "Structure.master"
+      ],
+      "contact_slave_parts": [
+        "Structure.slave"
+      ],
+      "contact_type": "Frictionless",
+      "material_model_part": "Structure.domain",
+      "constitutive_law": "LinearElasticPlaneStrain2DLaw",
+      "young_modulus": 210000000000.0,
+      "poisson_ratio": 0.3,
+      "density": 7850.0,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "DISPLACEMENT",
+        "REACTION",
+        "LAGRANGE_MULTIPLIER_CONTACT_PRESSURE"
+      ]
+    }
+  },
+  "fluid_embedded": {
+    "description": "Transient incompressible embedded Navier-Stokes flow (distance-field immersed boundary)",
+    "analysis_type": "fluid",
+    "model_part_name": "FluidModelPart",
+    "required_applications": [
+      "FluidDynamicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_embedded_solver",
+    "default_element": "Element2D3N",
+    "default_condition": "WallCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 1.0,
+      "time_step": 0.05,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "volume_part": "domain",
+      "skin_parts": [
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ],
+      "inlet_model_part": "FluidModelPart.left",
+      "inlet_velocity": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "outlet_model_part": "FluidModelPart.right",
+      "material_model_part": "FluidModelPart.domain",
+      "constitutive_law": "Newtonian2DLaw",
+      "density": 1000.0,
+      "dynamic_viscosity": 0.001,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "VELOCITY",
+        "PRESSURE",
+        "DISTANCE"
+      ]
+    }
+  },
+  "fluid_compressible": {
+    "description": "Explicit compressible Navier-Stokes flow (2D/3D ideal gas with shock capturing)",
+    "analysis_type": "fluid",
+    "model_part_name": "FluidModelPart",
+    "required_applications": [
+      "FluidDynamicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_compressible_explicit_solver",
+    "default_element": "Element2D3N",
+    "default_condition": "WallCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 0.01,
+      "time_step": 1e-05,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "volume_part": "domain",
+      "skin_parts": [
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ],
+      "material_model_part": "FluidModelPart.domain",
+      "density": 1.225,
+      "dynamic_viscosity": 1.81e-05,
+      "conductivity": 0.0257,
+      "specific_heat": 717.5,
+      "heat_capacity_ratio": 1.4,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "DENSITY",
+        "MOMENTUM",
+        "TOTAL_ENERGY"
+      ]
+    }
+  },
+  "fluid_two_fluids": {
+    "description": "Two-phase incompressible flow with level-set interface tracking (navier_stokes_two_fluids_solver)",
+    "analysis_type": "fluid",
+    "model_part_name": "FluidModelPart",
+    "required_applications": [
+      "FluidDynamicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_two_fluids_solver",
+    "default_element": "Element2D3N",
+    "default_condition": "WallCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 1.0,
+      "time_step": 0.01,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "volume_part": "domain",
+      "skin_parts": [
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ],
+      "material_model_part": "FluidModelPart.domain",
+      "density_liquid": 1000.0,
+      "viscosity_liquid": 0.001,
+      "density_air": 1.225,
+      "viscosity_air": 1.81e-05,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "VELOCITY",
+        "PRESSURE",
+        "DISTANCE"
+      ]
+    }
+  },
+  "buoyancy": {
+    "description": "Thermally coupled buoyancy-driven flow (Boussinesq approximation, FluidDynamics + ConvectionDiffusion)",
+    "analysis_type": "thermal",
+    "model_part_name": "FluidModelPart",
+    "required_applications": [
+      "FluidDynamicsApplication",
+      "ConvectionDiffusionApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.ConvectionDiffusionApplication.coupled_fluid_thermal_solver",
+    "default_element": "Element2D3N",
+    "default_condition": "WallCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 10.0,
+      "time_step": 0.1,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "volume_part": "domain",
+      "skin_parts": [
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ],
+      "material_model_part": "FluidModelPart.domain",
+      "density": 1.225,
+      "dynamic_viscosity": 1.81e-05,
+      "conductivity": 0.0257,
+      "specific_heat": 1005.0,
+      "ambient_temperature": 293.15,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "VELOCITY",
+        "PRESSURE",
+        "TEMPERATURE"
+      ]
+    }
+  },
+  "conjugate_heat_transfer": {
+    "description": "Conjugate heat transfer coupling fluid convection and solid heat conduction (ConvectionDiffusionApplication)",
+    "analysis_type": "thermal",
+    "model_part_name": "ThermalModelPart",
+    "required_applications": [
+      "ConvectionDiffusionApplication",
+      "FluidDynamicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.ConvectionDiffusionApplication.conjugate_heat_transfer_solver",
+    "default_element": "Element2D3N",
+    "default_condition": "ThermalFace2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 5.0,
+      "time_step": 0.1,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "fluid_part": "fluid",
+      "solid_part": "solid",
+      "interface_part": "interface",
+      "density": 7850.0,
+      "conductivity": 50.0,
+      "specific_heat": 490.0,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "TEMPERATURE",
+        "HEAT_FLUX"
+      ]
+    }
+  },
+  "thermo_mechanical": {
+    "description": "Coupled thermo-mechanical analysis on a shared mesh (thermal expansion + heat conduction)",
+    "analysis_type": "thermal",
+    "model_part_name": "Structure",
+    "required_applications": [
+      "StructuralMechanicsApplication",
+      "ConvectionDiffusionApplication",
+      "ConstitutiveLawsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.ConvectionDiffusionApplication.coupled_structural_thermal_solver",
+    "default_element": "SmallDisplacementElement2D3N",
+    "default_condition": "LineLoadCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 1.0,
+      "time_step": 0.1,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "fix_model_part": "Structure.left",
+      "material_model_part": "Structure.domain",
+      "young_modulus": 210000000000.0,
+      "poisson_ratio": 0.3,
+      "density": 7850.0,
+      "conductivity": 50.0,
+      "specific_heat": 490.0,
+      "thermal_expansion": 1.2e-05,
+      "reference_temperature": 293.15,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "DISPLACEMENT",
+        "TEMPERATURE"
+      ]
+    }
+  },
+  "geomechanics_upw": {
+    "description": "Geomechanics U-Pw coupled consolidation / seepage analysis (GeoMechanicsApplication, capability-gated)",
+    "analysis_type": "geomechanics",
+    "model_part_name": "PorousDomain",
+    "required_applications": [
+      "GeoMechanicsApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.GeoMechanicsApplication.geomechanics_U_Pw_solver",
+    "default_element": "UPwSmallStrainElement2D3N",
+    "default_condition": "UPwFaceLoadCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 100.0,
+      "time_step": 10.0,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "fix_model_part": "PorousDomain.bottom",
+      "drainage_model_part": "PorousDomain.top",
+      "material_model_part": "PorousDomain.domain",
+      "young_modulus": 30000000.0,
+      "poisson_ratio": 0.3,
+      "density_solid": 2650.0,
+      "density_water": 1000.0,
+      "porosity": 0.3,
+      "permeability": 1e-10,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "DISPLACEMENT",
+        "WATER_PRESSURE"
+      ]
+    }
+  },
+  "shallow_water": {
+    "description": "2D free-surface shallow water hydrodynamics (ShallowWaterApplication, capability-gated)",
+    "analysis_type": "shallow_water",
+    "model_part_name": "model_part",
+    "required_applications": [
+      "ShallowWaterApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.ShallowWaterApplication.shallow_water_base_solver",
+    "default_element": "Element2D3N",
+    "default_condition": "LineCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 10.0,
+      "time_step": 0.05,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "gravity": 9.81,
+      "manning": 0.02,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "HEIGHT",
+        "VELOCITY",
+        "FREE_SURFACE_ELEVATION"
+      ]
+    }
+  },
+  "rans": {
+    "description": "Turbulent RANS k-omega SST / k-epsilon incompressible flow (RANSApplication, capability-gated)",
+    "analysis_type": "rans",
+    "model_part_name": "FluidModelPart",
+    "required_applications": [
+      "FluidDynamicsApplication",
+      "RANSApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.RANSApplication.rans_monolithic_solver",
+    "default_element": "Element2D3N",
+    "default_condition": "WallCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 5.0,
+      "time_step": 0.05,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "volume_part": "domain",
+      "skin_parts": [
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ],
+      "material_model_part": "FluidModelPart.domain",
+      "density": 1.225,
+      "dynamic_viscosity": 1.81e-05,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "VELOCITY",
+        "PRESSURE",
+        "TURBULENT_KINETIC_ENERGY",
+        "SPECIFIC_DISSIPATION_RATE"
+      ]
+    }
+  },
+  "dem": {
+    "description": "Discrete Element Method (DEM) granular spheres over rigid walls (DEMApplication, capability-gated)",
+    "analysis_type": "dem",
+    "model_part_name": "SpheresPart",
+    "required_applications": [
+      "DEMApplication"
+    ],
+    "solver_module": "KratosMultiphysics.DEMApplication.DEM_analysis_stage",
+    "default_element": "SphericParticle3D",
+    "default_condition": "RigidFace3D3N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 3,
+      "end_time": 1.0,
+      "time_step": 0.0001,
+      "mdpa_basename": "mesh",
+      "materials_filename": "Materials.json",
+      "gravity_z": -9.81,
+      "particle_density": 2500.0,
+      "young_modulus": 10000000.0,
+      "poisson_ratio": 0.2
+    }
+  },
+  "mpm": {
+    "description": "Material Point Method (MPM) body + background grid analysis (MPMApplication, capability-gated)",
+    "analysis_type": "mpm",
+    "model_part_name": "MPM_Material",
+    "required_applications": [
+      "MPMApplication",
+      "LinearSolversApplication"
+    ],
+    "solver_module": "KratosMultiphysics.MPMApplication.mpm_implicit_dynamic_solver",
+    "default_element": "UpdatedLagrangianElement2D3N",
+    "default_condition": "LineCondition2D2N",
+    "placeholders": {
+      "problem_name": "case",
+      "domain_size": 2,
+      "end_time": 1.0,
+      "time_step": 0.01,
+      "mdpa_basename": "mesh",
+      "grid_mdpa_basename": "grid",
+      "materials_filename": "Materials.json",
+      "constitutive_law": "HenckyElasticPlaneStrain2DLaw",
+      "young_modulus": 10000000.0,
+      "poisson_ratio": 0.3,
+      "density": 1500.0,
+      "output_path": "vtk_output",
+      "nodal_results": [
+        "DISPLACEMENT",
+        "VELOCITY"
+      ]
+    }
   }
 }
