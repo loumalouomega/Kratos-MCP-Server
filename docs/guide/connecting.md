@@ -41,7 +41,7 @@ claude mcp add --transport http deepwiki https://mcp.deepwiki.com/mcp
 See [Documentation lookup](/tools/docs) for the alternative built-in tools.
 
 Verify with `/mcp` inside Claude Code — the `kratos` server should list
-113 tools, 21 resources and 8 prompts.
+137 tools, 21 resources and 8 prompts.
 
 To make it available in every project, add `--scope user`.
 

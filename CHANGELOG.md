@@ -17,6 +17,41 @@ from repository tags and diffs; dates are the tagged commits' dates.
   `analysis_type`/`analysis_class`, and fails before creating a job when the
   case holds no driver script (or several, none named `MainKratos.py`). The
   driver name rides the job manifest, so `job_rerun` reproduces the mode.
+- **Kratos 10.4.4+ & GiDInterface alignment:** expanded `ANALYSIS_CLASSES` and
+  `KNOWN_SOLVERS` (geomechanics, RANS, shallow water, DEM, MPM, optimization,
+  contact, load stepping, prebuckling, adaptive remeshing), synced
+  `linear_solvers.json` (`pardiso_lu`, `pastix`, `klu`, `amgcl_rigid_body`,
+  `automatic_openmp`/`automatic_mpi`) and `material_presets.json` (28 presets
+  including Kratos 10.4+ beam/truss/shell/hyperelastic/thermo-elastic/fluid/
+  thermal/geomechanics/MPM/DEM laws), added per-component `constrained` and
+  `direction_from_part` to `add_boundary_condition` (+12 new BC kinds), and
+  added `vtu`, `ensight`, `gid`, `line`, `multiple_points`, and `csv_points`
+  formats to `add_output_process` (with `VtuOutputProcess` result indexing).
+- **Engineering calculators & authoring tools (`engineering.py`):**
+  `compute_beam_section`, `compute_rayleigh_damping`, `build_shell_laminate`,
+  `materials_import_freecad` (`.FCMat` with SI conversion & `mu = rho * nu`),
+  `case_estimate_timestep` (CFL guidance), `case_advise_solver`, and
+  `project_toggle_process`.
+- **14 new physics templates (23 total in `templates/registry.json`):**
+  `structural_nonlinear_static`, `structural_beam_truss`, `structural_shell`,
+  `structural_contact`, `fluid_embedded`, `fluid_compressible`,
+  `fluid_two_fluids`, `buoyancy`, `conjugate_heat_transfer`,
+  `thermo_mechanical`, `geomechanics_upw`, `shallow_water`, `rans`, `dem`, and
+  `mpm`.
+- **Native MDPA `Constraints` & mesh repair/preflight (`mesh_repair.py`):**
+  lossless `Begin Constraints` / `SubModelPartConstraints` round-trip in
+  `mdpa.py`, plus `mdpa_merge_nodes`, `mdpa_remove_orphans`,
+  `mdpa_fix_orientation`, `mdpa_region_algebra`, `mdpa_rename_sub_model_part`,
+  `mdpa_smooth`, `mdpa_remove_islands`, and `case_preflight`.
+- **Engineering post-processing (`post_analysis.py`):** `results_hotspots`,
+  `results_integrate`, `results_flow_balance`, `results_combine_load_cases`,
+  `results_limit_check` (von Mises, Tresca, triaxiality, Mohr-Coulomb,
+  reinforcement demand, scalar/vector thresholds), `results_merge_partitions`,
+  and EnSight (`.case`)/PVTU/XDMF discovery in `results_list`.
+- **MPI guards, Optimization & ROM workflows:** serial-only linear solver
+  refusal when `mpi_ranks > 1`, Slurm `srun` launcher support,
+  `project_configure_mpi`, `create_optimization_project` (`optimization.py`),
+  and `create_rom_project` (`rom.py`).
 
 ### Fixed
 
