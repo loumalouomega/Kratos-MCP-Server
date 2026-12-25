@@ -49,9 +49,15 @@ class SubModelPart:
     tables: list[int] = field(default_factory=list)
     # ``Begin SubModelPartProperties`` property ids.
     properties: list[int] = field(default_factory=list)
+    # ``Begin SubModelPartConstraints`` constraint ids.
+    constraints: list[int] = field(default_factory=list)
 
     def tree(self) -> dict[str, Any]:
-        extra = {"geometries": len(self.geometries)} if self.geometries else {}
+        extra: dict[str, Any] = {}
+        if self.geometries:
+            extra["geometries"] = len(self.geometries)
+        if self.constraints:
+            extra["constraints"] = len(self.constraints)
         return {
             "nodes": len(self.nodes),
             "elements": len(self.elements),
@@ -90,8 +96,10 @@ class Mdpa:
     # numbers and ``[n](...)`` vectors alike) so ids can be rewritten.
     elemental_data: dict[str, dict[int, str]] = field(default_factory=dict)
     conditional_data: dict[str, dict[int, str]] = field(default_factory=dict)
-    # Blocks present in the file that this model cannot represent (Constraints,
-    # CommunicatorData, ...); they are lost when the mesh is written back, so
+    # ``Begin Constraints <Type>`` blocks: list of (header_suffix, verbatim body lines).
+    constraints: list[tuple[str, list[str]]] = field(default_factory=list)
+    # Blocks present in the file that this model cannot represent (e.g.
+    # CommunicatorData); they are lost when the mesh is written back, so
     # editing tools warn about them.
     skipped_blocks: list[str] = field(default_factory=list)
 
@@ -115,8 +123,11 @@ class Mdpa:
     def inspect(self) -> dict[str, Any]:
         extra: dict[str, Any] = {}
         if self.geometries:
-            extra = {"num_geometries": sum(len(v) for v in self.geometries.values()),
-                     "geometries_by_type": {k: len(v) for k, v in self.geometries.items()}}
+            extra["num_geometries"] = sum(len(v) for v in self.geometries.values())
+            extra["geometries_by_type"] = {k: len(v) for k, v in self.geometries.items()}
+        if self.constraints:
+            extra["num_constraint_blocks"] = len(self.constraints)
+            extra["constraint_types"] = [hdr for hdr, _ in self.constraints]
         return {
             **extra,
             "num_nodes": len(self.nodes),
@@ -318,6 +329,8 @@ class Mdpa:
                       ("Conditions", part.conditions)]
             if part.geometries:
                 blocks.insert(1, ("Geometries", part.geometries))
+            if part.constraints:
+                blocks.append(("Constraints", part.constraints))
             for block, ids in blocks:
                 out.append(f"{indent}    Begin SubModelPart{block}")
                 out.extend(f"{indent}        {i}" for i in ids)
@@ -325,6 +338,13 @@ class Mdpa:
             for child in part.children.values():
                 emit(child, indent + "    ")
             out.append(f"{indent}End SubModelPart")
+
+        for header, body in self.constraints:
+            hdr = f" {header}" if header else ""
+            out.append(f"Begin Constraints{hdr}")
+            out.extend(f"    {line}" for line in body)
+            out.append("End Constraints")
+            out.append("")
 
         for part in self.sub_model_parts.values():
             emit(part, "")
@@ -512,6 +532,17 @@ def parse(text: str) -> Mdpa:
                 by_id[int(row[0])] = (int(row[1]), [int(n) for n in row[2:]])
                 i += 1
             i += 1
+        elif block == "Constraints" and not smp_stack:
+            header = " ".join(t[2:]) if len(t) > 2 else ""
+            body_lines: list[str] = []
+            i += 1
+            while i < len(tokens) and not (tokens[i][0] == "End" and len(tokens[i]) > 1 and tokens[i][1] == "Constraints"):
+                body_lines.append(" ".join(tokens[i]))
+                i += 1
+            if i >= len(tokens):
+                raise ValueError("Unterminated 'Begin Constraints' block")
+            m.constraints.append((header, body_lines))
+            i += 1
         elif block == "SubModelPart":
             part = SubModelPart(name=t[2] if len(t) > 2 else "unnamed")
             if smp_stack:
@@ -522,12 +553,13 @@ def parse(text: str) -> Mdpa:
             i += 1
         elif block in ("SubModelPartNodes", "SubModelPartElements", "SubModelPartConditions",
                         "SubModelPartGeometries", "SubModelPartTables",
-                        "SubModelPartProperties") and smp_stack:
+                        "SubModelPartProperties", "SubModelPartConstraints") and smp_stack:
             attr = {"SubModelPartNodes": "nodes", "SubModelPartElements": "elements",
                     "SubModelPartConditions": "conditions",
                     "SubModelPartGeometries": "geometries",
                     "SubModelPartTables": "tables",
-                    "SubModelPartProperties": "properties"}[block]
+                    "SubModelPartProperties": "properties",
+                    "SubModelPartConstraints": "constraints"}[block]
             ids = getattr(smp_stack[-1], attr)
             i += 1
             while tokens[i][0] != "End":

@@ -12,7 +12,7 @@ import functools
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import mdpa as mdpa_mod, mesh_edit as me
+from .. import mdpa as mdpa_mod, mesh_edit as me, mesh_repair as mr, project_edit as pe
 
 
 def _tool_errors(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
@@ -712,3 +712,138 @@ def register(mcp) -> None:
                        if "non_positive_or_invalid" in e}
                for label, by_type in report.items()}
         return {**report, "ok": not any(bad.values())}
+
+    # ---------------------------------------------- mesh repair & preflight
+
+    @mcp.tool()
+    @_tool_errors
+    def mdpa_merge_nodes(
+        path: str,
+        tolerance: float = 1e-9,
+        output: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Weld coincident nodes within Euclidean 'tolerance', remapping all
+        element, condition, geometry, SubModelPart and NodalData references and
+        dropping any entities that become degenerate."""
+        src, mesh = _load(path)
+        dst = _target(src, mesh, output, overwrite)
+        res = mr.merge_coincident_nodes(mesh, tolerance=tolerance)
+        return _finish(mesh, dst, src, res)
+
+    @mcp.tool()
+    @_tool_errors
+    def mdpa_remove_orphans(
+        path: str,
+        dry_run: bool = False,
+        output: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Find (or remove when dry_run=false) orphan nodes not referenced by
+        any element, condition or geometry."""
+        src, mesh = _load(path)
+        if dry_run:
+            return mr.remove_orphan_nodes(mesh, dry_run=True)
+        dst = _target(src, mesh, output, overwrite)
+        res = mr.remove_orphan_nodes(mesh, dry_run=False)
+        return _finish(mesh, dst, src, res)
+
+    @mcp.tool()
+    @_tool_errors
+    def mdpa_fix_orientation(
+        path: str,
+        output: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Detect and flip inverted 2D triangles/quads (negative XY area) and
+        3D tetrahedra (negative signed volume) to positive orientation."""
+        src, mesh = _load(path)
+        dst = _target(src, mesh, output, overwrite)
+        res = mr.fix_cell_orientation(mesh)
+        return _finish(mesh, dst, src, res)
+
+    @mcp.tool()
+    @_tool_errors
+    def mdpa_region_algebra(
+        path: str,
+        operation: str,
+        inputs: list[str],
+        output_part: str,
+        output: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Combine existing SubModelParts via 'union', 'intersection', or
+        'difference' into a new SubModelPart 'output_part'."""
+        src, mesh = _load(path)
+        dst = _target(src, mesh, output, overwrite)
+        res = mr.region_algebra(mesh, operation=operation, inputs=inputs, output_name=output_part)
+        return _finish(mesh, dst, src, res)
+
+    @mcp.tool()
+    @_tool_errors
+    def mdpa_rename_sub_model_part(
+        path: str,
+        part_path: str,
+        new_name: str,
+        output: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Rename a top-level or nested SubModelPart cleanly."""
+        src, mesh = _load(path)
+        dst = _target(src, mesh, output, overwrite)
+        res = mr.rename_sub_model_part(mesh, path=part_path, new_name=new_name)
+        return _finish(mesh, dst, src, res)
+
+    @mcp.tool()
+    @_tool_errors
+    def mdpa_smooth(
+        path: str,
+        method: str = "laplacian",
+        iterations: int = 5,
+        lam: float = 0.5,
+        mu: float = -0.53,
+        fix_boundary: bool = True,
+        output: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Smooth interior mesh nodes using 'laplacian' or 'taubin' smoothing
+        while pinning boundary/condition nodes when fix_boundary=true."""
+        src, mesh = _load(path)
+        dst = _target(src, mesh, output, overwrite)
+        res = mr.smooth_interior(
+            mesh, method=method, iterations=iterations, lam=lam, mu=mu,
+            fix_boundary=fix_boundary,
+        )
+        return _finish(mesh, dst, src, res)
+
+    @mcp.tool()
+    @_tool_errors
+    def mdpa_remove_islands(
+        path: str,
+        min_cells: int = 2,
+        dry_run: bool = False,
+        output: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Detect disconnected element components and remove small islands with
+        fewer than 'min_cells' elements (plus their newly orphaned nodes)."""
+        src, mesh = _load(path)
+        if dry_run:
+            return mr.remove_islands(mesh, min_cells=min_cells, dry_run=True)
+        dst = _target(src, mesh, output, overwrite)
+        res = mr.remove_islands(mesh, min_cells=min_cells, dry_run=False)
+        return _finish(mesh, dst, src, res)
+
+    @mcp.tool()
+    @_tool_errors
+    def case_preflight(
+        mdpa_file: str,
+        parameters_file: str | None = None,
+    ) -> dict[str, Any]:
+        """Run pure-Python preflight diagnostics on an .mdpa mesh (and optional
+        ProjectParameters.json): duplicate elements/conditions, orphan nodes,
+        inverted cells, disconnected components, unskinned or dummy-condition
+        load parts, conflicting BCs on shared nodes, and fully-held meshes."""
+        _, mesh = _load(mdpa_file)
+        params = pe.load_json(Path(parameters_file).expanduser().resolve()) if parameters_file else None
+        return mr.preflight_check(mesh, parameters=params)
