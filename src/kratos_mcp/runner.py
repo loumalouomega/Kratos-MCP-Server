@@ -19,6 +19,18 @@ ANALYSIS_CLASSES: dict[str, tuple[str, str]] = {
         "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_analysis",
         "StructuralMechanicsAnalysis",
     ),
+    "structural_load_stepping": (
+        "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_load_stepping_analysis",
+        "StructuralMechanicsLoadSteppingAnalysis",
+    ),
+    "structural_prebuckling": (
+        "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_prebuckling_analysis",
+        "StructuralMechanicsPrebucklingAnalysis",
+    ),
+    "structural_adaptive": (
+        "KratosMultiphysics.StructuralMechanicsApplication.adaptative_remeshing_structural_mechanics_analysis",
+        "AdaptativeRemeshingStructuralMechanicsAnalysis",
+    ),
     "fluid": (
         "KratosMultiphysics.FluidDynamicsApplication.fluid_dynamics_analysis",
         "FluidDynamicsAnalysis",
@@ -35,16 +47,45 @@ ANALYSIS_CLASSES: dict[str, tuple[str, str]] = {
         "KratosMultiphysics.FSIApplication.fsi_analysis",
         "FsiAnalysis",
     ),
+    "geomechanics": (
+        "KratosMultiphysics.GeoMechanicsApplication.geomechanics_analysis",
+        "GeoMechanicsAnalysis",
+    ),
+    "rans": (
+        "KratosMultiphysics.RANSApplication.rans_analysis",
+        "RANSAnalysis",
+    ),
+    "shallow_water": (
+        "KratosMultiphysics.ShallowWaterApplication.shallow_water_analysis",
+        "ShallowWaterAnalysis",
+    ),
+    "dem": (
+        "KratosMultiphysics.DEMApplication.DEM_analysis_stage",
+        "DEMAnalysisStage",
+    ),
+    "mpm": (
+        "KratosMultiphysics.MPMApplication.mpm_analysis",
+        "MPMAnalysis",
+    ),
+    "optimization": (
+        "KratosMultiphysics.OptimizationApplication.optimization_analysis",
+        "OptimizationAnalysis",
+    ),
 }
 
 # Heuristics mapping ProjectParameters solver_type prefixes to analysis types,
 # used when --analysis-type is not given explicitly.
 _SOLVER_TYPE_HINTS = [
-    (("static", "dynamic", "eigen_value", "prebuckling", "harmonic"), "structural"),
-    (("monolithic", "fractional_step", "embedded", "compressible", "two_fluids"), "fluid"),
-    (("transient", "stationary", "conjugate", "thermal"), "thermal"),
+    (("prebuckling",), "structural_prebuckling"),
+    (("static", "dynamic", "eigen_value", "harmonic", "formfinding", "contact_"), "structural"),
+    (("monolithic", "fractional_step", "embedded", "compressible", "two_fluids", "low_mach", "stokes", "ale"), "fluid"),
+    (("transient", "stationary", "conjugate", "thermal", "coupled_fluid_thermal", "coupled_structural_thermal"), "thermal"),
     (("potential_flow", "ale_potential_flow"), "potential_flow"),
     (("partitioned",), "fsi"),
+    (("geomechanics", "u_pw", "pw_"), "geomechanics"),
+    (("rans",), "rans"),
+    (("shallow_water", "stabilized_shallow_water", "monolithic_shallow_water"), "shallow_water"),
+    (("mpm",), "mpm"),
 ]
 
 
@@ -139,8 +180,9 @@ def install_output_indexes(KM):
     from KratosMultiphysics.save_restart_process import SaveRestartProcess
     from KratosMultiphysics.vtk_output_process import VtkOutputProcess
 
-    def instrument(cls, checkpoint=False):
+    def instrument(cls, checkpoint=False, pattern=None):
         original_init, original_print = cls.__init__, cls.PrintOutput
+        glob_pattern = pattern or ('*.rest' if checkpoint else '*.vtk')
 
         def init(self, model, settings):
             original_init(self, model, settings)
@@ -155,9 +197,8 @@ def install_output_indexes(KM):
 
         def output(self):
             root = self._index_root
-            pattern = '*.rest' if checkpoint else '*.vtk'
             def inventory():
-                return {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in root.rglob(pattern)}
+                return {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in root.rglob(glob_pattern)}
             before = inventory()
             original_print(self)
             after = inventory()
@@ -185,7 +226,12 @@ def install_output_indexes(KM):
         cls.__init__, cls.PrintOutput = init, output
 
     instrument(SaveRestartProcess, True)
-    instrument(VtkOutputProcess)
+    instrument(VtkOutputProcess, False, '*.vtk')
+    try:
+        from KratosMultiphysics.vtu_output_process import VtuOutputProcess
+        instrument(VtuOutputProcess, False, '*.vtu')
+    except ImportError:
+        pass
 
 
 def is_serial_openmp(parameters) -> bool:

@@ -105,12 +105,12 @@ def test_data_blocks_preserved_and_editable_in_place(tmp_path):
 def test_unknown_blocks_still_block_in_place_edit(tmp_path):
     path = tmp_path / "t.mdpa"
     mdpa_mod.create_rectangle_mesh(1, 1, 1, 1).write(path)
-    path.write_text(path.read_text() + "\nBegin Constraints Foo\n1 2\nEnd Constraints\n")
-    assert mdpa_mod.read(path).skipped_blocks == ["Constraints Foo"]
+    path.write_text(path.read_text() + "\nBegin CommunicatorData Foo\n1 2\nEnd CommunicatorData\n")
+    assert mdpa_mod.read(path).skipped_blocks == ["CommunicatorData Foo"]
     err = T.mdpa_add_nodes(str(path), [[5, 5]])["error"]
-    assert "Constraints" in err and "output" in err
+    assert "CommunicatorData" in err and "output" in err
     out = T.mdpa_add_nodes(str(path), [[5, 5]], output=str(tmp_path / "ok.mdpa"))
-    assert out["warnings"] and "Constraints" in out["warnings"][0]
+    assert out["warnings"] and "CommunicatorData" in out["warnings"][0]
 
 
 def test_select_create_part_and_loads(mesh_file):

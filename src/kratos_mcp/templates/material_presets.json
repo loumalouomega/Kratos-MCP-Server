@@ -26,7 +26,118 @@
     "variables": {
       "YOUNG_MODULUS": 210000000000.0,
       "POISSON_RATIO": 0.3,
+      "DENSITY": 7850.0,
+      "THICKNESS": 0.01
+    }
+  },
+  "linear_elastic_axisym": {
+    "description": "Linear elastic isotropic axisymmetric solid (2D).",
+    "application": "StructuralMechanicsApplication",
+    "constitutive_law": "LinearElasticAxisym2DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "POISSON_RATIO": 0.3,
       "DENSITY": 7850.0
+    }
+  },
+  "linear_elastic_beam_3d": {
+    "description": "Linear elastic 3D beam (LinearTimoshenkoBeamElement3D2N / CrBeamElement3D2N, Kratos 10.4+ PR #1041).",
+    "application": "StructuralMechanicsApplication",
+    "constitutive_law": "LinearElastic3DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY": 7850.0,
+      "CROSS_AREA": 0.01,
+      "I22": 8.333333333333334e-06,
+      "I33": 8.333333333333334e-06,
+      "TORSIONAL_INERTIA": 1.406e-05
+    }
+  },
+  "linear_elastic_beam_2d": {
+    "description": "Linear elastic 2D beam (LinearTimoshenkoBeamElement2D2N / CrBeamElement2D2N, Kratos 10.4+ PR #1041).",
+    "application": "StructuralMechanicsApplication",
+    "constitutive_law": "LinearElasticPlaneStress2DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY": 7850.0,
+      "CROSS_AREA": 0.01,
+      "I33": 8.333333333333334e-06
+    }
+  },
+  "linear_elastic_truss_3d": {
+    "description": "Linear elastic 3D truss (LinearTrussElement3D2N / TotalLagrangianTrussElement3D2N, Kratos 10.4+ PR #1041).",
+    "application": "StructuralMechanicsApplication",
+    "constitutive_law": "TrussConstitutiveLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "DENSITY": 7850.0,
+      "CROSS_AREA": 0.001
+    }
+  },
+  "linear_elastic_truss_2d": {
+    "description": "Linear elastic 2D truss (LinearTrussElement2D2N / TotalLagrangianTrussElement2D2N, Kratos 10.4+ PR #1041).",
+    "application": "StructuralMechanicsApplication",
+    "constitutive_law": "TrussConstitutiveLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "DENSITY": 7850.0,
+      "CROSS_AREA": 0.001
+    }
+  },
+  "linear_elastic_shell_3d": {
+    "description": "Linear elastic isotropic shell (ShellThinElementCorotational3D3N/4N, ShellThickElementCorotational3D3N/4N).",
+    "application": "StructuralMechanicsApplication",
+    "constitutive_law": "LinearElasticPlaneStress2DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY": 7850.0,
+      "THICKNESS": 0.01
+    }
+  },
+  "linear_elastic_mitc_shell_3d": {
+    "description": "Linear elastic isotropic MITC/CS-DSG3 thick shell cross-section law (MITCThickShellElement3D4N, CSDSG3ThickShell*).",
+    "application": "StructuralMechanicsApplication",
+    "constitutive_law": "LinearElasticPlaneStress2DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY": 7850.0,
+      "THICKNESS": 0.02
+    }
+  },
+  "hyperelastic_neo_hookean_3d": {
+    "description": "Finite-strain compressible Neo-Hookean hyperelastic solid (3D, elastomers / large deformation). Needs ConstitutiveLawsApplication.",
+    "application": "ConstitutiveLawsApplication",
+    "constitutive_law": "HyperElastic3DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 5000000.0,
+      "POISSON_RATIO": 0.45,
+      "DENSITY": 1100.0
+    }
+  },
+  "hyperelastic_kirchhoff_3d": {
+    "description": "Saint Venant-Kirchhoff finite-strain hyperelastic solid (3D). For large rotations with moderate strains.",
+    "application": "StructuralMechanicsApplication",
+    "constitutive_law": "KirchhoffSaintVenant3DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY": 7850.0
+    }
+  },
+  "thermo_elastic_3d": {
+    "description": "Linear thermo-elastic solid (3D) with thermal expansion. Needs ConstitutiveLawsApplication.",
+    "application": "ConstitutiveLawsApplication",
+    "constitutive_law": "SmallStrainLinearThermoElastic3DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 210000000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY": 7850.0,
+      "THERMAL_EXPANSION_COEFFICIENT": 1.2e-05,
+      "REFERENCE_TEMPERATURE": 293.15
     }
   },
   "small_strain_plasticity_von_mises_3d": {
@@ -69,7 +180,7 @@
     }
   },
   "newtonian_fluid_2d": {
-    "description": "Newtonian incompressible fluid (2D). Constant dynamic viscosity.",
+    "description": "Newtonian incompressible fluid (2D). Constant dynamic viscosity (water at 20 C).",
     "application": "FluidDynamicsApplication",
     "constitutive_law": "Newtonian2DLaw",
     "variables": {
@@ -78,12 +189,132 @@
     }
   },
   "newtonian_fluid_3d": {
-    "description": "Newtonian incompressible fluid (3D). Constant dynamic viscosity.",
+    "description": "Newtonian incompressible fluid (3D). Constant dynamic viscosity (water at 20 C).",
     "application": "FluidDynamicsApplication",
     "constitutive_law": "Newtonian3DLaw",
     "variables": {
       "DENSITY": 1000.0,
       "DYNAMIC_VISCOSITY": 0.001
+    }
+  },
+  "newtonian_air_2d": {
+    "description": "Newtonian incompressible air (2D, 20 C, 1 atm).",
+    "application": "FluidDynamicsApplication",
+    "constitutive_law": "Newtonian2DLaw",
+    "variables": {
+      "DENSITY": 1.225,
+      "DYNAMIC_VISCOSITY": 1.81e-05
+    }
+  },
+  "herschel_bulkley_fluid_2d": {
+    "description": "Non-Newtonian Herschel-Bulkley yield-stress fluid (2D). FluidDynamicsApplication.",
+    "application": "FluidDynamicsApplication",
+    "constitutive_law": "HerschelBulkley2DLaw",
+    "variables": {
+      "DENSITY": 1000.0,
+      "DYNAMIC_VISCOSITY": 0.01,
+      "YIELD_STRESS": 1.0,
+      "POWER_LAW_K": 0.01,
+      "POWER_LAW_N": 1.0,
+      "REGULARIZATION_COEFFICIENT": 100.0
+    }
+  },
+  "compressible_ideal_gas_2d": {
+    "description": "Compressible ideal gas (2D, dry air at sea level) for explicit compressible Navier-Stokes.",
+    "application": "FluidDynamicsApplication",
+    "constitutive_law": "Newtonian2DLaw",
+    "variables": {
+      "DENSITY": 1.225,
+      "DYNAMIC_VISCOSITY": 1.81e-05,
+      "CONDUCTIVITY": 0.0257,
+      "SPECIFIC_HEAT": 717.5,
+      "HEAT_CAPACITY_RATIO": 1.4
+    }
+  },
+  "thermal_steel": {
+    "description": "Carbon steel thermal properties (ConvectionDiffusionApplication).",
+    "application": "ConvectionDiffusionApplication",
+    "constitutive_law": "",
+    "variables": {
+      "DENSITY": 7850.0,
+      "CONDUCTIVITY": 50.0,
+      "SPECIFIC_HEAT": 490.0
+    }
+  },
+  "thermal_aluminium": {
+    "description": "Aluminium 6061 thermal properties (ConvectionDiffusionApplication).",
+    "application": "ConvectionDiffusionApplication",
+    "constitutive_law": "",
+    "variables": {
+      "DENSITY": 2700.0,
+      "CONDUCTIVITY": 167.0,
+      "SPECIFIC_HEAT": 896.0
+    }
+  },
+  "thermal_concrete": {
+    "description": "Normal-weight concrete thermal properties (ConvectionDiffusionApplication).",
+    "application": "ConvectionDiffusionApplication",
+    "constitutive_law": "",
+    "variables": {
+      "DENSITY": 2400.0,
+      "CONDUCTIVITY": 1.7,
+      "SPECIFIC_HEAT": 880.0
+    }
+  },
+  "geomechanics_linear_elastic_soil_2d": {
+    "description": "Saturated linear elastic U-Pw soil (2D plane strain). Needs GeoMechanicsApplication.",
+    "application": "GeoMechanicsApplication",
+    "constitutive_law": "LinearElasticPlaneStrain2DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 30000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY_SOLID": 2650.0,
+      "DENSITY_WATER": 1000.0,
+      "POROSITY": 0.3,
+      "BULK_MODULUS_SOLID": 10000000000.0,
+      "BULK_MODULUS_FLUID": 2200000000.0,
+      "PERMEABILITY_XX": 1e-10,
+      "PERMEABILITY_YY": 1e-10,
+      "DYNAMIC_VISCOSITY": 0.001
+    }
+  },
+  "mpm_neo_hookean_2d": {
+    "description": "MPM finite-strain Hencky/Neo-Hookean solid (2D plane strain). Needs MPMApplication.",
+    "application": "MPMApplication",
+    "constitutive_law": "HenckyElasticPlaneStrain2DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 10000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY": 1500.0,
+      "THICKNESS": 1.0
+    }
+  },
+  "mpm_borja_cam_clay_2d": {
+    "description": "MPM Borja Modified Cam-Clay elastoplastic soil (2D plane strain, GiDInterface 10.4.3). Needs MPMApplication.",
+    "application": "MPMApplication",
+    "constitutive_law": "HenckyBorjaCamClayPlasticPlaneStrain2DLaw",
+    "variables": {
+      "YOUNG_MODULUS": 10000000.0,
+      "POISSON_RATIO": 0.3,
+      "DENSITY": 1800.0,
+      "THICKNESS": 1.0,
+      "CRITICAL_STATE_LINE": 1.0,
+      "PRECONSOLIDATION_PRESSURE": 100000.0,
+      "SWELLING_SLOPE": 0.02,
+      "COMPRESSION_SLOPE": 0.1
+    }
+  },
+  "dem_sphere_default": {
+    "description": "DEM granular sphere material (DEMApplication).",
+    "application": "DEMApplication",
+    "constitutive_law": "DEM_D_Linear_viscous_Coulomb",
+    "variables": {
+      "PARTICLE_DENSITY": 2500.0,
+      "YOUNG_MODULUS": 10000000.0,
+      "POISSON_RATIO": 0.2,
+      "STATIC_FRICTION": 0.5,
+      "DYNAMIC_FRICTION": 0.5,
+      "COEFFICIENT_OF_RESTITUTION": 0.5
     }
   }
 }

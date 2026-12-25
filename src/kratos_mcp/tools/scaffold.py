@@ -15,7 +15,7 @@ from typing import Any
 
 import anyio
 
-from .. import bridge, cosim, fsi, mdpa as mdpa_mod, process_catalog, project_edit, remesh
+from .. import bridge, cosim, fsi, mdpa as mdpa_mod, optimization, process_catalog, project_edit, remesh, rom
 from .environment import KNOWN_SOLVERS
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
@@ -74,7 +74,10 @@ def _resolve_values(template: str, overrides: dict[str, Any] | None) -> dict[str
 # --------------------------------------------------- process block builders
 
 def _vector_process(model_part: str, variable: str, value: list,
-                    constrained: bool, interval: list) -> dict[str, Any]:
+                    constrained: bool | list[bool], interval: list) -> dict[str, Any]:
+    c = list(constrained) if isinstance(constrained, (list, tuple)) else [bool(constrained)] * 3
+    if len(c) != 3:
+        raise ValueError(f"constrained list must have 3 booleans, got {c!r}")
     return {
         "python_module": "assign_vector_variable_process",
         "kratos_module": "KratosMultiphysics",
@@ -83,7 +86,7 @@ def _vector_process(model_part: str, variable: str, value: list,
             "model_part_name": model_part,
             "variable_name": variable,
             "interval": interval,
-            "constrained": [constrained] * 3,
+            "constrained": c,
             "value": value,
         },
     }
@@ -159,23 +162,89 @@ def _direction_process(model_part: str, variable: str, modulus: float,
 BC_KINDS: dict[str, tuple[str, str, str]] = {
     "fix_displacement":   ("vector", "DISPLACEMENT", "constraints_process_list"),
     "prescribed_displacement": ("vector", "DISPLACEMENT", "constraints_process_list"),
+    "fix_rotation":       ("vector", "ROTATION", "constraints_process_list"),
+    "prescribed_rotation": ("vector", "ROTATION", "constraints_process_list"),
     "fix_velocity":       ("vector", "VELOCITY", "boundary_conditions_process_list"),
     "inlet_velocity":     ("vector", "VELOCITY", "boundary_conditions_process_list"),
     "outlet_pressure":    ("scalar", "PRESSURE", "boundary_conditions_process_list"),
+    "no_slip":            ("noslip", "VELOCITY", "boundary_conditions_process_list"),
+    "slip":               ("slip", "VELOCITY", "boundary_conditions_process_list"),
+    "wall_law":           ("wall_law", "VELOCITY", "boundary_conditions_process_list"),
     "fix_temperature":    ("scalar", "TEMPERATURE", "constraints_process_list"),
+    "thermal_face":       ("thermal_face", "TEMPERATURE", "constraints_process_list"),
     "point_load":         ("direction_to_conditions", "POINT_LOAD", "loads_process_list"),
     "line_load":          ("direction_to_conditions", "LINE_LOAD", "loads_process_list"),
     "surface_load":       ("direction_to_conditions", "SURFACE_LOAD", "loads_process_list"),
+    "moment_load":        ("direction_to_conditions", "POINT_MOMENT", "loads_process_list"),
     "pressure_load":      ("scalar_to_conditions", "POSITIVE_FACE_PRESSURE", "loads_process_list"),
     "surface_heat_flux":  ("scalar_to_conditions", "FACE_HEAT_FLUX", "fluxes_process_list"),
     "volume_heat_source": ("scalar", "HEAT_FLUX", "fluxes_process_list"),
     "self_weight":        ("direction", "VOLUME_ACCELERATION", "loads_process_list"),
+    "initial_state":      ("initial_state", "INITIAL_STRESS", "initial_conditions_process_list"),
+    "local_axes_cartesian": ("local_axes_cartesian", "", "list_other_processes"),
+    "local_axes_cylindrical": ("local_axes_cylindrical", "", "list_other_processes"),
+    "rbe2":               ("rbe2", "DISPLACEMENT", "constraints_process_list"),
+    "rbe3":               ("rbe3", "DISPLACEMENT", "constraints_process_list"),
     # generic: any variable (pass `variable`); fix_* constrains the DOFs, assign_* only sets values
     "fix_scalar":         ("scalar", "", "constraints_process_list"),
     "assign_scalar":      ("scalar", "", "list_other_processes"),
     "fix_vector":         ("vector", "", "constraints_process_list"),
     "assign_vector":      ("vector", "", "list_other_processes"),
 }
+
+
+def _direction_from_mesh_part(parameters_file: Path, model_part: str, mode: str) -> list[float]:
+    """Derive a unit normal or tangent vector from a SubModelPart's conditions or elements."""
+    import numpy as np
+
+    params = project_edit.load_json(parameters_file)
+    solver = params.get("solver_settings", {})
+    mis = solver.get("model_import_settings", {})
+    name = mis.get("input_filename")
+    if not name:
+        raise ValueError("Cannot derive direction_from_part: ProjectParameters has no mdpa input_filename")
+    mdpa_path = parameters_file.parent / (name if name.endswith(".mdpa") else f"{name}.mdpa")
+    mesh = mdpa_mod.read(mdpa_path)
+    root = solver.get("model_part_name", "")
+    local = model_part[len(root) + 1:] if root and model_part.startswith(root + ".") else model_part
+    part = mdpa_mod.find_part(mesh, local)
+    if part is None:
+        raise ValueError(f"SubModelPart '{local}' not found in {mdpa_path.name}")
+
+    # Collect condition or element node lists belonging to this part
+    node_lists: list[list[int]] = []
+    if part.conditions:
+        by_id = {cid: nids for ents in mesh.conditions.values() for cid, (_pid, nids) in ents.items()}
+        node_lists = [by_id[i] for i in part.conditions if i in by_id]
+    elif part.elements:
+        by_id = {eid: nids for ents in mesh.elements.values() for eid, (_pid, nids) in ents.items()}
+        node_lists = [by_id[i] for i in part.elements if i in by_id]
+    if not node_lists:
+        raise ValueError(f"SubModelPart '{local}' has no conditions or elements to derive a {mode}")
+
+    vec_sum = np.zeros(3, dtype=float)
+    for nids in node_lists:
+        if len(nids) == 2:
+            p0 = np.array(mesh.nodes[nids[0]], dtype=float)
+            p1 = np.array(mesh.nodes[nids[1]], dtype=float)
+            t = p1 - p0
+            if mode == "tangent":
+                vec_sum += t
+            else:  # 2D outward/right-hand normal in XY plane
+                vec_sum += np.array([t[1], -t[0], 0.0])
+        elif len(nids) >= 3:
+            p0 = np.array(mesh.nodes[nids[0]], dtype=float)
+            p1 = np.array(mesh.nodes[nids[1]], dtype=float)
+            p2 = np.array(mesh.nodes[nids[2]], dtype=float)
+            e1, e2 = p1 - p0, p2 - p0
+            if mode == "tangent":
+                vec_sum += e1
+            else:
+                vec_sum += np.cross(e1, e2)
+    norm = float(np.linalg.norm(vec_sum))
+    if norm <= 1e-15:
+        raise ValueError(f"Could not compute non-zero {mode} vector for SubModelPart '{local}'")
+    return [float(v / norm) for v in vec_sum]
 
 
 def _merge_process_defaults(block: dict[str, Any]) -> dict[str, Any]:
@@ -955,51 +1024,151 @@ def register(mcp) -> None:
         process_list: str | None = None,
         variable: str | None = None,
         stage: str | None = None,
+        constrained: list[bool] | bool | None = None,
+        direction_from_part: str | None = None,
+        extra_parameters: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Insert a boundary condition / load process block into an existing
         ProjectParameters.json. kind is one of: fix_displacement,
-        prescribed_displacement, fix_velocity, inlet_velocity, outlet_pressure,
-        fix_temperature, point_load, line_load, surface_load, pressure_load,
-        surface_heat_flux, volume_heat_source, self_weight, or the generic
-        fix_scalar / assign_scalar / fix_vector / assign_vector (which need
-        'variable', e.g. DISTANCE). fix_* constrain the DOFs, assign_* only set
-        the values. Loads with modulus+direction (point/line/surface_load,
-        self_weight) apply along a direction vector; the others take 'value'
-        (vector or scalar). 'variable' overrides the kind's default variable.
-        For multi-stage (orchestrator) files pass 'stage'. Use
-        project_add_process for any other Kratos process."""
+        prescribed_displacement, fix_rotation, prescribed_rotation,
+        fix_velocity, inlet_velocity, outlet_pressure, no_slip, slip, wall_law,
+        fix_temperature, thermal_face, point_load, line_load, surface_load,
+        moment_load, pressure_load, surface_heat_flux, volume_heat_source,
+        self_weight, initial_state, local_axes_cartesian, local_axes_cylindrical,
+        rbe2, rbe3, or generic fix_scalar / assign_scalar / fix_vector /
+        assign_vector (which need 'variable'). Pass constrained=[true,false,true]
+        for per-component constraints (roller supports). For directional loads,
+        pass direction_from_part='normal'|'tangent' to derive the unit vector
+        from the SubModelPart geometry in the case mesh. Pass extra_parameters
+        for process-specific fields (e.g. ambient_temperature, convection_coefficient,
+        master_node_id). For multi-stage files pass 'stage'."""
         if kind not in BC_KINDS:
             return {"error": f"Unknown kind '{kind}'. Available: {sorted(BC_KINDS)}"}
         builder, default_variable, default_list = BC_KINDS[kind]
         variable = variable or default_variable
-        if not variable:
+        if not variable and builder in ("vector", "scalar", "scalar_to_conditions", "direction_to_conditions", "direction"):
             return {"error": f"kind '{kind}' needs 'variable' (e.g. 'DISTANCE')"}
         interval = interval if interval is not None else [0.0, "End"]
+        path = Path(parameters_file).expanduser().resolve()
 
-        if builder == "vector":
-            vec = value if isinstance(value, list) else [0.0, 0.0, 0.0]
-            constrained = kind in ("fix_displacement", "prescribed_displacement",
-                                   "fix_velocity", "inlet_velocity", "fix_vector")
-            block = _vector_process(model_part, variable, vec, constrained, interval)
-        elif builder == "scalar":
-            scalar = float(value) if value is not None else 0.0
-            constrained = kind in ("fix_temperature", "outlet_pressure", "fix_scalar")
-            block = _scalar_process(model_part, variable, scalar, constrained, interval)
-        elif builder == "scalar_to_conditions":
-            scalar = float(value) if value is not None else 0.0
-            block = _scalar_to_conditions_process(model_part, variable, scalar, interval)
-        elif builder == "direction_to_conditions":
-            if modulus is None or direction is None:
-                return {"error": f"kind '{kind}' requires 'modulus' and 'direction'"}
-            block = _direction_to_conditions_process(model_part, variable, modulus,
-                                                     direction, interval)
-        else:  # direction (self_weight)
-            block = _direction_process(model_part, variable,
-                                       modulus if modulus is not None else 9.81,
-                                       direction or [0.0, -1.0, 0.0], interval)
+        if direction_from_part is not None:
+            if direction_from_part not in ("normal", "tangent"):
+                return {"error": "direction_from_part must be 'normal' or 'tangent'"}
+            try:
+                direction = _direction_from_mesh_part(path, model_part, direction_from_part)
+            except (ValueError, OSError) as exc:
+                return {"error": str(exc)}
+
+        try:
+            if builder == "vector":
+                vec = value if isinstance(value, list) else [0.0, 0.0, 0.0]
+                default_c = kind in ("fix_displacement", "prescribed_displacement",
+                                     "fix_rotation", "prescribed_rotation",
+                                     "fix_velocity", "inlet_velocity", "fix_vector")
+                c_val = default_c if constrained is None else constrained
+                block = _vector_process(model_part, variable, vec, c_val, interval)
+            elif builder == "scalar":
+                scalar = float(value) if value is not None else 0.0
+                default_c = kind in ("fix_temperature", "outlet_pressure", "fix_scalar")
+                c_val = default_c if constrained is None else bool(constrained)
+                block = _scalar_process(model_part, variable, scalar, c_val, interval)
+            elif builder == "scalar_to_conditions":
+                scalar = float(value) if value is not None else 0.0
+                block = _scalar_to_conditions_process(model_part, variable, scalar, interval)
+            elif builder == "direction_to_conditions":
+                if modulus is None or direction is None:
+                    return {"error": f"kind '{kind}' requires 'modulus' and 'direction' (or direction_from_part)"}
+                block = _direction_to_conditions_process(model_part, variable, modulus,
+                                                         direction, interval)
+            elif builder == "direction":
+                block = _direction_process(model_part, variable,
+                                           modulus if modulus is not None else 9.81,
+                                           direction or [0.0, -1.0, 0.0], interval)
+            elif builder == "noslip":
+                block = {
+                    "python_module": "apply_noslip_process",
+                    "kratos_module": "KratosMultiphysics.FluidDynamicsApplication",
+                    "process_name": "ApplyNoSlipProcess",
+                    "Parameters": {"model_part_name": model_part},
+                }
+            elif builder == "slip":
+                block = {
+                    "python_module": "apply_slip_process",
+                    "kratos_module": "KratosMultiphysics.FluidDynamicsApplication",
+                    "process_name": "ApplySlipProcess",
+                    "Parameters": {"model_part_name": model_part},
+                }
+            elif builder == "wall_law":
+                block = {
+                    "python_module": "apply_wall_law_process",
+                    "kratos_module": "KratosMultiphysics.FluidDynamicsApplication",
+                    "process_name": "ApplyWallLawProcess",
+                    "Parameters": {"model_part_name": model_part, "wall_model_name": "linear_log"},
+                }
+            elif builder == "thermal_face":
+                block = {
+                    "python_module": "apply_thermal_face_process",
+                    "kratos_module": "KratosMultiphysics.ConvectionDiffusionApplication",
+                    "process_name": "ApplyThermalFaceProcess",
+                    "Parameters": {
+                        "model_part_name": model_part,
+                        "ambient_temperature": float(value) if isinstance(value, (int, float)) else 293.15,
+                        "add_ambient_radiation": False,
+                        "emissivity": 0.0,
+                        "add_ambient_convection": True,
+                        "convection_coefficient": 10.0,
+                    },
+                }
+            elif builder == "initial_state":
+                block = {
+                    "python_module": "set_initial_state_process",
+                    "kratos_module": "KratosMultiphysics",
+                    "process_name": "SetInitialStateProcess",
+                    "Parameters": {
+                        "model_part_name": model_part,
+                        "imposed_direction": [0, 1, 2],
+                        "initial_stress_value": value if isinstance(value, list) else [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                    },
+                }
+            elif builder == "local_axes_cartesian":
+                block = {
+                    "python_module": "set_cartesian_local_axes_process",
+                    "kratos_module": "KratosMultiphysics.StructuralMechanicsApplication",
+                    "process_name": "SetCartesianLocalAxesProcess",
+                    "Parameters": {
+                        "model_part_name": model_part,
+                        "cartesian_local_axis": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                    },
+                }
+            elif builder == "local_axes_cylindrical":
+                block = {
+                    "python_module": "set_cylindrical_local_axes_process",
+                    "kratos_module": "KratosMultiphysics.StructuralMechanicsApplication",
+                    "process_name": "SetCylindricalLocalAxesProcess",
+                    "Parameters": {
+                        "model_part_name": model_part,
+                        "cylindrical_axis": [0.0, 0.0, 1.0],
+                        "cylindrical_origin": [0.0, 0.0, 0.0],
+                    },
+                }
+            elif builder in ("rbe2", "rbe3"):
+                mod = "RBE2_process" if builder == "rbe2" else "RBE3_process"
+                cls = "RBE2Process" if builder == "rbe2" else "RBE3Process"
+                block = {
+                    "python_module": mod,
+                    "kratos_module": "KratosMultiphysics.StructuralMechanicsApplication",
+                    "process_name": cls,
+                    "Parameters": {"model_part_name": model_part},
+                }
+            else:
+                return {"error": f"Unsupported builder '{builder}'"}
+        except ValueError as exc:
+            return {"error": str(exc)}
+
+        if extra_parameters:
+            block.setdefault("Parameters", {}).update(extra_parameters)
 
         _merge_process_defaults(block)
-        path = Path(parameters_file).expanduser().resolve()
         try:
             params = project_edit.load_json(path)
             processes = project_edit.scope(params, stage).setdefault("processes", {})
@@ -1016,20 +1185,44 @@ def register(mcp) -> None:
         format: str = "vtk",
         variables: list[str] | None = None,
         model_part: str | None = None,
-        output_path: str = "vtk_output",
+        output_path: str | None = None,
         output_file: str | None = None,
         position: list[float] | None = None,
+        end_position: list[float] | None = None,
+        sampling_points: int = 20,
+        positions: list[list[float]] | None = None,
+        output_control_type: str = "step",
+        output_interval: float | int = 1,
+        file_format: str | None = None,
+        element_variables: list[str] | None = None,
+        gauss_point_variables: list[str] | None = None,
+        extrapolated_gauss_variables: list[str] | None = None,
+        stage: str | None = None,
     ) -> dict[str, Any]:
-        """Add an output process to a ProjectParameters.json. format: 'vtk'
-        (ParaView files, needs output_path), 'json' (time series of variables
-        to a JSON file, needs output_file), or 'point' (probe variables at a
-        coordinate, needs position and output_file). variables defaults to
-        the ones already used elsewhere in the file or ["DISPLACEMENT"]."""
+        """Add an output process to a ProjectParameters.json.
+        Supported formats:
+        - 'vtk': VtkOutputProcess (output_processes.vtk_output, ascii/binary)
+        - 'vtu': VtuOutputProcess (output_processes.vtu_output, ascii/binary/raw/compressed_raw)
+        - 'ensight': EnSightOutputProcess (Kratos 10.4.4+ PR #13787, EnSight Gold/6/5)
+        - 'gid': GiDOutputProcess (output_processes.gid_output, GiD_PostBinary/GiD_PostAscii)
+        - 'json': JsonOutputProcess (time series of variables to JSON)
+        - 'point': PointOutputProcess (probe variables at 'position' [x,y,z])
+        - 'line': LineOutputProcess (sample along 'position'..'end_position' with 'sampling_points')
+        - 'multiple_points': MultiplePointsOutputProcess (probe at 'positions' list)
+        - 'csv_points': CsvPointsOutputProcess (write CSV at 'positions' list)
+        Supports stage=... for multi-stage (orchestrator) files."""
         path = Path(parameters_file).expanduser().resolve()
-        params = json.loads(path.read_text())
-        root_mp = params.get("solver_settings", {}).get("model_part_name", "Structure")
+        try:
+            params = project_edit.load_json(path)
+            scoped = project_edit.scope(params, stage)
+        except (ValueError, OSError) as exc:
+            return {"error": str(exc)}
+        root_mp = scoped.get("solver_settings", {}).get("model_part_name", "Structure")
         model_part = model_part or root_mp
         variables = variables or ["DISPLACEMENT"]
+        elem_vars = element_variables or []
+        gp_vars = gauss_point_variables or []
+        extrap_vars = extrapolated_gauss_variables or []
 
         if format == "vtk":
             block = {
@@ -1038,16 +1231,107 @@ def register(mcp) -> None:
                 "process_name": "VtkOutputProcess",
                 "Parameters": {
                     "model_part_name": model_part,
-                    "output_control_type": "step",
-                    "output_interval": 1,
-                    "file_format": "ascii",
+                    "output_control_type": output_control_type,
+                    "output_interval": output_interval,
+                    "file_format": file_format or "ascii",
                     "output_precision": 7,
-                    "output_path": output_path,
+                    "output_path": output_path or "vtk_output",
                     "save_output_files_in_folder": True,
                     "nodal_solution_step_data_variables": variables,
+                    "element_data_value_variables": elem_vars,
+                    "gauss_point_variables_in_elements": gp_vars,
+                    "gauss_point_variables_extrapolated_to_nodes": extrap_vars,
                 },
             }
-            target = params.setdefault("output_processes", {}).setdefault("vtk_output", [])
+            target = scoped.setdefault("output_processes", {}).setdefault("vtk_output", [])
+        elif format == "vtu":
+            fmt = file_format or "ascii"
+            if fmt not in ("ascii", "binary", "raw", "compressed_raw"):
+                return {"error": f"Invalid VTU file_format '{fmt}'. Use ascii, binary, raw or compressed_raw."}
+            block = {
+                "python_module": "vtu_output_process",
+                "kratos_module": "KratosMultiphysics",
+                "process_name": "VtuOutputProcess",
+                "Parameters": {
+                    "model_part_name": model_part,
+                    "file_format": fmt,
+                    "echo_level": 0,
+                    "output_precision": 7,
+                    "output_control_type": output_control_type,
+                    "output_interval": float(output_interval),
+                    "output_sub_model_parts": False,
+                    "output_path": output_path or "vtu_output",
+                    "save_output_files_in_folder": True,
+                    "write_deformed_configuration": False,
+                    "write_ids": False,
+                    "nodal_solution_step_data_variables": variables,
+                    "nodal_data_value_variables": [],
+                    "element_data_value_variables": elem_vars,
+                    "condition_data_value_variables": [],
+                },
+            }
+            target = scoped.setdefault("output_processes", {}).setdefault("vtu_output", [])
+        elif format == "ensight":
+            fmt = file_format or "ascii"
+            if fmt not in ("ascii", "binary"):
+                return {"error": f"Invalid EnSight file_format '{fmt}'. Use ascii or binary."}
+            block = {
+                "python_module": "ensight_output_process",
+                "kratos_module": "KratosMultiphysics",
+                "process_name": "EnSightOutputProcess",
+                "Parameters": {
+                    "model_part_name": model_part,
+                    "ensight_file_format": "gold",
+                    "file_format": fmt,
+                    "output_precision": 6,
+                    "output_control_type": output_control_type,
+                    "output_interval": float(output_interval),
+                    "output_sub_model_parts": False,
+                    "output_path": output_path or "EnSight_Output",
+                    "save_output_files_in_folder": True,
+                    "evolving_geometry": True,
+                    "use_local_ids": False,
+                    "nodal_solution_step_data_variables": variables,
+                    "element_data_value_variables": elem_vars,
+                    "gauss_point_variables_in_elements": gp_vars,
+                    "gauss_point_variables_extrapolated_to_nodes": extrap_vars,
+                },
+            }
+            target = scoped.setdefault("output_processes", {}).setdefault("ensight_output", [])
+        elif format == "gid":
+            gid_mode = file_format or "GiD_PostBinary"
+            if gid_mode not in ("GiD_PostBinary", "GiD_PostAscii", "GiD_PostAsciiZipped"):
+                return {"error": f"Invalid GiD file_format '{gid_mode}'. Use GiD_PostBinary, GiD_PostAscii or GiD_PostAsciiZipped."}
+            block = {
+                "python_module": "gid_output_process",
+                "kratos_module": "KratosMultiphysics",
+                "process_name": "GiDOutputProcess",
+                "Parameters": {
+                    "model_part_name": model_part,
+                    "output_name": output_file or "gid_output",
+                    "postprocess_parameters": {
+                        "result_file_configuration": {
+                            "gidpost_flags": {
+                                "GiDPostMode": gid_mode,
+                                "WriteDeformedMeshFlag": "WriteDeformed",
+                                "WriteConditionsFlag": "WriteConditions",
+                                "MultiFileFlag": "SingleFile",
+                            },
+                            "file_label": output_control_type,
+                            "output_control_type": output_control_type,
+                            "output_interval": output_interval,
+                            "body_output": True,
+                            "node_output": False,
+                            "skin_output": False,
+                            "plane_output": [],
+                            "nodal_results": variables,
+                            "gauss_point_results": gp_vars,
+                        },
+                        "point_data_configuration": [],
+                    },
+                },
+            }
+            target = scoped.setdefault("output_processes", {}).setdefault("gid_output", [])
         elif format == "json":
             block = {
                 "python_module": "json_output_process",
@@ -1060,7 +1344,7 @@ def register(mcp) -> None:
                     "time_frequency": 0.0,
                 },
             }
-            target = params.setdefault("processes", {}).setdefault("list_other_processes", [])
+            target = scoped.setdefault("processes", {}).setdefault("list_other_processes", [])
         elif format == "point":
             if position is None:
                 return {"error": "format 'point' requires 'position' [x, y, z]"}
@@ -1077,13 +1361,51 @@ def register(mcp) -> None:
                     },
                 },
             }
-            target = params.setdefault("processes", {}).setdefault("list_other_processes", [])
+            target = scoped.setdefault("processes", {}).setdefault("list_other_processes", [])
+        elif format == "line":
+            if position is None or end_position is None:
+                return {"error": "format 'line' requires 'position' [x, y, z] and 'end_position' [x, y, z]"}
+            block = {
+                "python_module": "line_output_process",
+                "kratos_module": "KratosMultiphysics",
+                "process_name": "LineOutputProcess",
+                "Parameters": {
+                    "model_part_name": model_part,
+                    "start_point": position,
+                    "end_point": end_position,
+                    "sampling_points": int(sampling_points),
+                    "output_variables": variables,
+                    "output_file_settings": {
+                        "file_name": output_file or "line_output.dat",
+                    },
+                },
+            }
+            target = scoped.setdefault("processes", {}).setdefault("list_other_processes", [])
+        elif format in ("multiple_points", "csv_points"):
+            if not positions:
+                return {"error": f"format '{format}' requires non-empty 'positions' list of [x, y, z] points"}
+            mod = "multiple_points_output_process" if format == "multiple_points" else "csv_points_output_process"
+            cls = "MultiplePointsOutputProcess" if format == "multiple_points" else "CsvPointsOutputProcess"
+            block = {
+                "python_module": mod,
+                "kratos_module": "KratosMultiphysics",
+                "process_name": cls,
+                "Parameters": {
+                    "model_part_name": model_part,
+                    "positions": positions,
+                    "output_variables": variables,
+                    "output_file_settings": {
+                        "file_name": output_file or (f"{format}.csv" if format == "csv_points" else f"{format}.dat"),
+                    },
+                },
+            }
+            target = scoped.setdefault("processes", {}).setdefault("list_other_processes", [])
         else:
-            return {"error": f"Unknown format '{format}'. Use vtk, json or point."}
+            return {"error": f"Unknown format '{format}'. Use vtk, vtu, ensight, gid, json, point, line, multiple_points or csv_points."}
 
         _merge_process_defaults(block)
         target.append(block)
-        path.write_text(json.dumps(params, indent=4))
+        project_edit.save_json(path, params)
         return {"written_to": str(path), "added": block}
 
     @mcp.tool()
@@ -1149,3 +1471,108 @@ def register(mcp) -> None:
         pfile = Path(parameters_file).expanduser().resolve()
         return await anyio.to_thread.run_sync(
             lambda: validate_case_files(pfile.parent, pfile.name, deep=deep))
+
+    @mcp.tool()
+    def create_optimization_project(
+        directory: str,
+        primal_parameters_file: str = "ProjectParameters.json",
+        model_part_name: str = "Structure",
+        evaluated_model_part: str = "Structure.domain",
+        objective_response: str = "linear_strain_energy",
+        objective_type: str = "minimization",
+        constraint_response: str | None = "mass",
+        constraint_type: str = "<=",
+        constraint_reference_value: float | None = None,
+        algorithm: str = "algorithm_steepest_descent",
+        control_type: str = "material_properties_control",
+        control_variable: str = "YOUNG_MODULUS",
+        max_iterations: int = 20,
+        step_size: float = 0.05,
+    ) -> dict[str, Any]:
+        """Scaffold an OptimizationApplication parameters file
+        (optimization_parameters.json) wrapping an existing structural primal
+        case. Validates against Kratos 10.4.4's supported structural responses
+        (linear_strain_energy, mass, stress, partition_interface_stress,
+        eigenfrequency, etc.)."""
+        try:
+            opt_params = optimization.build_optimization_parameters(
+                primal_parameters_file=primal_parameters_file,
+                model_part_name=model_part_name,
+                evaluated_model_part=evaluated_model_part,
+                objective_response=objective_response,
+                objective_type=objective_type,
+                constraint_response=constraint_response,
+                constraint_type=constraint_type,
+                constraint_reference_value=constraint_reference_value,
+                algorithm=algorithm,
+                control_type=control_type,
+                control_variable=control_variable,
+                max_iterations=max_iterations,
+                step_size=step_size,
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+        check = optimization.validate_optimization_parameters(opt_params)
+        case = Path(directory).expanduser().resolve()
+        case.mkdir(parents=True, exist_ok=True)
+        out_path = case / "optimization_parameters.json"
+        out_path.write_text(json.dumps(opt_params, indent=4) + "\n")
+        return {
+            "written_to": str(out_path),
+            "required_applications": list(optimization.REQUIRED_APPLICATIONS),
+            "validation": check,
+            "parameters": opt_params,
+        }
+
+    @mcp.tool()
+    def create_rom_project(
+        directory: str,
+        project_parameters_file: str = "ProjectParameters.json",
+        parameter_axes: dict[str, list[float] | dict[str, float]] | None = None,
+        sampling_method: str = "latin_hypercube",
+        num_train_samples: int = 8,
+        num_validation_samples: int = 2,
+        stages: list[str] | None = None,
+        svd_truncation_tolerance: float = 1e-6,
+        nodal_unknowns: list[str] | None = None,
+        number_of_rom_dofs: int | None = None,
+        seed: int = 42,
+    ) -> dict[str, Any]:
+        """Scaffold a RomApplication configuration (RomParameters.json) with
+        stratified Latin-Hypercube or grid parameter samples for training and
+        held-out validation of reduced-order / hyper-reduced-order models."""
+        try:
+            train = (
+                rom.sample_parameters(parameter_axes, method=sampling_method,
+                                      num_samples=num_train_samples, seed=seed)
+                if parameter_axes else []
+            )
+            val = (
+                rom.sample_parameters(parameter_axes, method=sampling_method,
+                                      num_samples=num_validation_samples, seed=seed + 1)
+                if parameter_axes and num_validation_samples > 0 else []
+            )
+            rom_params = rom.build_rom_parameters(
+                project_parameters_file=project_parameters_file,
+                train_samples=train,
+                validation_samples=val,
+                stages=stages,
+                svd_truncation_tolerance=svd_truncation_tolerance,
+                nodal_unknowns=nodal_unknowns,
+                number_of_rom_dofs=number_of_rom_dofs,
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+        check = rom.validate_rom_parameters(rom_params)
+        case = Path(directory).expanduser().resolve()
+        case.mkdir(parents=True, exist_ok=True)
+        out_path = case / "RomParameters.json"
+        out_path.write_text(json.dumps(rom_params, indent=4) + "\n")
+        return {
+            "written_to": str(out_path),
+            "required_applications": list(rom.REQUIRED_APPLICATIONS),
+            "num_train_samples": len(train),
+            "num_validation_samples": len(val),
+            "validation": check,
+            "parameters": rom_params,
+        }

@@ -6,11 +6,34 @@
       "solver_type": "LinearSolversApplication.sparse_lu"
     }
   },
+  "pardiso_lu": {
+    "description": "Intel MKL Pardiso direct sparse LU factorization (LinearSolversApplication). Fast multi-threaded direct solver on x86_64 when MKL is available.",
+    "parallelism": "serial",
+    "settings": {
+      "solver_type": "LinearSolversApplication.pardiso_lu"
+    }
+  },
+  "pastix": {
+    "description": "PaStiX direct sparse solver (LinearSolversApplication). High-performance OpenMP direct solver for medium/large serial problems.",
+    "parallelism": "serial",
+    "settings": {
+      "solver_type": "LinearSolversApplication.pastix",
+      "is_symmetric": false,
+      "verbosity": 0
+    }
+  },
   "skyline_lu": {
     "description": "Built-in direct skyline LU factorization (core, no LinearSolversApplication needed).",
     "parallelism": "serial",
     "settings": {
       "solver_type": "skyline_lu_factorization"
+    }
+  },
+  "automatic_openmp": {
+    "description": "Let Kratos automatically pick the fastest available OpenMP linear solver for the chosen strategy (matches GiDInterface AutomaticOpenMP).",
+    "parallelism": "serial",
+    "settings": {
+      "solver_type": "AutomaticOpenMP"
     }
   },
   "amgcl": {
@@ -35,6 +58,27 @@
       "post_sweeps": 1
     }
   },
+  "amgcl_rigid_body": {
+    "description": "AMGCL with nodal coordinates provided for near-nullspace rigid-body modes (recommended for 3D elasticity and shells in Kratos 10.4+).",
+    "parallelism": "serial",
+    "settings": {
+      "solver_type": "amgcl",
+      "smoother_type": "ilu0",
+      "krylov_type": "lgmres",
+      "coarsening_type": "aggregation",
+      "max_iteration": 200,
+      "provide_coordinates": true,
+      "gmres_krylov_space_dimension": 100,
+      "verbosity": 0,
+      "tolerance": 1e-7,
+      "scaling": false,
+      "use_block_matrices_if_possible": true,
+      "coarse_enough": 1000,
+      "max_levels": -1,
+      "pre_sweeps": 1,
+      "post_sweeps": 1
+    }
+  },
   "cg": {
     "description": "Conjugate Gradient iterative solver. For symmetric positive-definite systems (e.g. Laplacian/heat conduction).",
     "parallelism": "serial",
@@ -42,7 +86,8 @@
       "solver_type": "cg",
       "tolerance": 1e-6,
       "max_iteration": 1000,
-      "preconditioner_type": "diagonal"
+      "preconditioner_type": "diagonal",
+      "scaling": false
     }
   },
   "bicgstab": {
@@ -52,7 +97,15 @@
       "solver_type": "bicgstab",
       "tolerance": 1e-6,
       "max_iteration": 1000,
-      "preconditioner_type": "ilu0"
+      "preconditioner_type": "ilu0",
+      "scaling": false
+    }
+  },
+  "automatic_mpi": {
+    "description": "Let Kratos automatically select the default MPI/Trilinos linear solver (matches GiDInterface AutomaticMPI).",
+    "parallelism": "MPI",
+    "settings": {
+      "solver_type": "AutomaticMPI"
     }
   },
   "amgcl_mpi": {
@@ -63,10 +116,18 @@
       "smoother_type": "ilu0",
       "krylov_type": "bicgstab",
       "coarsening_type": "aggregation",
-      "max_iteration": 100,
-      "tolerance": 1e-6,
+      "max_iteration": 200,
+      "tolerance": 1e-7,
       "scaling": false,
       "verbosity": 0
+    }
+  },
+  "klu": {
+    "description": "Trilinos KLU direct solver (MPI, matches GiDInterface Common/Solvers.xml). Needs TrilinosApplication.",
+    "parallelism": "MPI",
+    "settings": {
+      "solver_type": "klu",
+      "scaling": false
     }
   },
   "amesos": {
@@ -85,7 +146,8 @@
       "tolerance": 1e-6,
       "max_iteration": 1000,
       "preconditioner_type": "ILU",
-      "overlap_level": 1
+      "overlap_level": 1,
+      "scaling": false
     }
   },
   "ml": {

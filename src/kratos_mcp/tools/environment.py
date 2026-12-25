@@ -21,11 +21,15 @@ KNOWN_SOLVERS: dict[str, dict[str, str]] = {
         "harmonic_analysis": "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_harmonic_analysis_solver",
         "prebuckling": "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_prebuckling_solver",
         "formfinding": "KratosMultiphysics.StructuralMechanicsApplication.structural_mechanics_formfinding_solver",
+        "contact_static": "KratosMultiphysics.ContactStructuralMechanicsApplication.contact_structural_mechanics_static_solver",
+        "contact_dynamic": "KratosMultiphysics.ContactStructuralMechanicsApplication.contact_structural_mechanics_implicit_dynamic_solver",
     },
     "thermal": {
         "transient": "KratosMultiphysics.ConvectionDiffusionApplication.convection_diffusion_transient_solver",
         "stationary": "KratosMultiphysics.ConvectionDiffusionApplication.convection_diffusion_stationary_solver",
         "conjugate_heat_transfer": "KratosMultiphysics.ConvectionDiffusionApplication.conjugate_heat_transfer_solver",
+        "coupled_fluid_thermal": "KratosMultiphysics.ConvectionDiffusionApplication.coupled_fluid_thermal_solver",
+        "coupled_structural_thermal": "KratosMultiphysics.ConvectionDiffusionApplication.coupled_structural_thermal_solver",
     },
     "fluid": {
         "Monolithic": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_monolithic_solver",
@@ -33,9 +37,25 @@ KNOWN_SOLVERS: dict[str, dict[str, str]] = {
         "Embedded": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_embedded_solver",
         "CompressibleExplicit": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_compressible_explicit_solver",
         "LowMach": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_low_mach_solver",
+        "TwoFluids": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_two_fluids_solver",
+        "Stokes": "KratosMultiphysics.FluidDynamicsApplication.stokes_solver_monolithic",
+        "ALE": "KratosMultiphysics.FluidDynamicsApplication.navier_stokes_ale_fluid_solver",
     },
     "potential_flow": {
         "potential_flow": "KratosMultiphysics.CompressiblePotentialFlowApplication.potential_flow_solver",
+    },
+    "geomechanics": {
+        "U_Pw": "KratosMultiphysics.GeoMechanicsApplication.geomechanics_U_Pw_solver",
+        "Pw": "KratosMultiphysics.GeoMechanicsApplication.geomechanics_Pw_solver",
+    },
+    "shallow_water": {
+        "shallow_water": "KratosMultiphysics.ShallowWaterApplication.shallow_water_base_solver",
+    },
+    "rans": {
+        "rans": "KratosMultiphysics.RANSApplication.rans_monolithic_solver",
+    },
+    "mpm": {
+        "mpm": "KratosMultiphysics.MPMApplication.mpm_implicit_dynamic_solver",
     },
 }
 
@@ -44,6 +64,13 @@ _ANALYSIS_APPS = {
     "thermal": "ConvectionDiffusionApplication",
     "fluid": "FluidDynamicsApplication",
     "potential_flow": "CompressiblePotentialFlowApplication",
+    "geomechanics": "GeoMechanicsApplication",
+    "shallow_water": "ShallowWaterApplication",
+    "rans": "RANSApplication",
+    "mpm": "MPMApplication",
+    "dem": "DEMApplication",
+    "fsi": "FSIApplication",
+    "optimization": "OptimizationApplication",
 }
 
 
