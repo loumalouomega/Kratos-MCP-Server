@@ -15,7 +15,7 @@ from typing import Any
 
 import anyio
 
-from .. import bridge, cosim, fsi, mdpa as mdpa_mod, process_catalog, project_edit, remesh
+from .. import bridge, cosim, fsi, mdpa as mdpa_mod, optimization, process_catalog, project_edit, remesh, rom
 from .environment import KNOWN_SOLVERS
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
@@ -1471,3 +1471,108 @@ def register(mcp) -> None:
         pfile = Path(parameters_file).expanduser().resolve()
         return await anyio.to_thread.run_sync(
             lambda: validate_case_files(pfile.parent, pfile.name, deep=deep))
+
+    @mcp.tool()
+    def create_optimization_project(
+        directory: str,
+        primal_parameters_file: str = "ProjectParameters.json",
+        model_part_name: str = "Structure",
+        evaluated_model_part: str = "Structure.domain",
+        objective_response: str = "linear_strain_energy",
+        objective_type: str = "minimization",
+        constraint_response: str | None = "mass",
+        constraint_type: str = "<=",
+        constraint_reference_value: float | None = None,
+        algorithm: str = "algorithm_steepest_descent",
+        control_type: str = "material_properties_control",
+        control_variable: str = "YOUNG_MODULUS",
+        max_iterations: int = 20,
+        step_size: float = 0.05,
+    ) -> dict[str, Any]:
+        """Scaffold an OptimizationApplication parameters file
+        (optimization_parameters.json) wrapping an existing structural primal
+        case. Validates against Kratos 10.4.4's supported structural responses
+        (linear_strain_energy, mass, stress, partition_interface_stress,
+        eigenfrequency, etc.)."""
+        try:
+            opt_params = optimization.build_optimization_parameters(
+                primal_parameters_file=primal_parameters_file,
+                model_part_name=model_part_name,
+                evaluated_model_part=evaluated_model_part,
+                objective_response=objective_response,
+                objective_type=objective_type,
+                constraint_response=constraint_response,
+                constraint_type=constraint_type,
+                constraint_reference_value=constraint_reference_value,
+                algorithm=algorithm,
+                control_type=control_type,
+                control_variable=control_variable,
+                max_iterations=max_iterations,
+                step_size=step_size,
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+        check = optimization.validate_optimization_parameters(opt_params)
+        case = Path(directory).expanduser().resolve()
+        case.mkdir(parents=True, exist_ok=True)
+        out_path = case / "optimization_parameters.json"
+        out_path.write_text(json.dumps(opt_params, indent=4) + "\n")
+        return {
+            "written_to": str(out_path),
+            "required_applications": list(optimization.REQUIRED_APPLICATIONS),
+            "validation": check,
+            "parameters": opt_params,
+        }
+
+    @mcp.tool()
+    def create_rom_project(
+        directory: str,
+        project_parameters_file: str = "ProjectParameters.json",
+        parameter_axes: dict[str, list[float] | dict[str, float]] | None = None,
+        sampling_method: str = "latin_hypercube",
+        num_train_samples: int = 8,
+        num_validation_samples: int = 2,
+        stages: list[str] | None = None,
+        svd_truncation_tolerance: float = 1e-6,
+        nodal_unknowns: list[str] | None = None,
+        number_of_rom_dofs: int | None = None,
+        seed: int = 42,
+    ) -> dict[str, Any]:
+        """Scaffold a RomApplication configuration (RomParameters.json) with
+        stratified Latin-Hypercube or grid parameter samples for training and
+        held-out validation of reduced-order / hyper-reduced-order models."""
+        try:
+            train = (
+                rom.sample_parameters(parameter_axes, method=sampling_method,
+                                      num_samples=num_train_samples, seed=seed)
+                if parameter_axes else []
+            )
+            val = (
+                rom.sample_parameters(parameter_axes, method=sampling_method,
+                                      num_samples=num_validation_samples, seed=seed + 1)
+                if parameter_axes and num_validation_samples > 0 else []
+            )
+            rom_params = rom.build_rom_parameters(
+                project_parameters_file=project_parameters_file,
+                train_samples=train,
+                validation_samples=val,
+                stages=stages,
+                svd_truncation_tolerance=svd_truncation_tolerance,
+                nodal_unknowns=nodal_unknowns,
+                number_of_rom_dofs=number_of_rom_dofs,
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+        check = rom.validate_rom_parameters(rom_params)
+        case = Path(directory).expanduser().resolve()
+        case.mkdir(parents=True, exist_ok=True)
+        out_path = case / "RomParameters.json"
+        out_path.write_text(json.dumps(rom_params, indent=4) + "\n")
+        return {
+            "written_to": str(out_path),
+            "required_applications": list(rom.REQUIRED_APPLICATIONS),
+            "num_train_samples": len(train),
+            "num_validation_samples": len(val),
+            "validation": check,
+            "parameters": rom_params,
+        }

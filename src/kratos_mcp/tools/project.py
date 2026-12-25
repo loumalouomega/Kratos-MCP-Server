@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import anyio
 
-from .. import bridge, engineering, kratos_env, mdpa as mdpa_mod, project_edit as pe
+from .. import bridge, engineering, kratos_env, mdpa as mdpa_mod, mpi_launch, project_edit as pe
 from .scaffold import _case_model_parts, load_linear_solver_presets, load_material_presets
 
 VARIABLE_KEYS = ("variable_name", "output_variables", "nodal_solution_step_data_variables",
@@ -665,3 +665,37 @@ def register(mcp) -> None:
         if preset_key in presets:
             advice["linear_solver_settings"] = presets[preset_key]["settings"]
         return advice
+
+    @mcp.tool()
+    @_errors
+    def project_configure_mpi(
+        parameters_file: str,
+        solver_preset: str = "amgcl_mpi",
+        partition_in_memory: bool = True,
+    ) -> dict[str, Any]:
+        """Configure a single-stage ProjectParameters.json for distributed MPI
+        execution: sets problem_data.parallel_type='MPI', enables
+        partition_in_memory (when true), and swaps linear_solver_settings to an
+        MPI-compatible preset (amgcl_mpi, klu, amesos, aztec, ml, automatic_mpi)."""
+        presets = load_linear_solver_presets()
+        if solver_preset not in presets:
+            raise ValueError(f"Unknown solver preset '{solver_preset}'. Available: {sorted(presets)}")
+        if presets[solver_preset].get("parallelism") != "MPI":
+            raise ValueError(
+                f"Preset '{solver_preset}' is serial-only; pick an MPI preset "
+                f"({sorted(k for k, v in presets.items() if v.get('parallelism') == 'MPI')})"
+            )
+        path = _path(parameters_file)
+        params = pe.load_json(path)
+        mpi_launch.configure_mpi_parameters(
+            params, presets[solver_preset]["settings"],
+            partition_in_memory=partition_in_memory,
+        )
+        pe.save_json(path, params)
+        return {
+            "written_to": str(path),
+            "parallel_type": "MPI",
+            "partition_in_memory": partition_in_memory,
+            "solver_preset": solver_preset,
+            "linear_solver_settings": presets[solver_preset]["settings"],
+        }

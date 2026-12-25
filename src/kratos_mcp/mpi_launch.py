@@ -25,13 +25,23 @@ _RANK_VARS = ("OMPI_COMM_WORLD_RANK", "PMIX_RANK", "PMI_RANK", "MV2_COMM_WORLD_R
               "SLURM_PROCID")
 
 
+# Linear solvers that only work in serial/OpenMP and fail or corrupt under MPI.
+SERIAL_ONLY_SOLVERS: frozenset[str] = frozenset({
+    "LinearSolversApplication.sparse_lu",
+    "LinearSolversApplication.pardiso_lu",
+    "LinearSolversApplication.pastix",
+    "skyline_lu_factorization",
+    "AutomaticOpenMP",
+})
+
+
 def find_launcher() -> str | None:
     """Resolve the MPI launcher executable, or None when none is installed."""
     explicit = os.environ.get("KRATOS_MPI_LAUNCHER")
     if explicit:
-        found = shutil.which(explicit)
-        return found
-    for name in ("mpiexec", "mpirun"):
+        return shutil.which(explicit)
+    candidates = ("srun", "mpiexec", "mpirun") if os.environ.get("SLURM_JOB_ID") else ("mpiexec", "mpirun")
+    for name in candidates:
         found = shutil.which(name)
         if found:
             return found
@@ -43,7 +53,9 @@ def launcher_args() -> list[str]:
 
 
 def build_command(launcher: str, ranks: int, inner: list[str]) -> list[str]:
-    """`launcher [KRATOS_MPI_ARGS] -n ranks inner...`."""
+    """`launcher [KRATOS_MPI_ARGS] -n ranks inner...` (or `--ntasks` for Slurm srun)."""
+    if Path(launcher).name == "srun":
+        return [launcher, *launcher_args(), "--ntasks", str(ranks), *inner]
     return [launcher, *launcher_args(), "-n", str(ranks), *inner]
 
 
@@ -55,6 +67,20 @@ def parallel_type(params: Any) -> str | None:
     if not isinstance(problem, dict):
         return "OpenMP"
     return str(problem.get("parallel_type", "OpenMP"))
+
+
+def _find_serial_only_solvers(params: Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(params, dict):
+        st = params.get("solver_type")
+        if isinstance(st, str) and st in SERIAL_ONLY_SOLVERS:
+            found.append(st)
+        for v in params.values():
+            found.extend(_find_serial_only_solvers(v))
+    elif isinstance(params, list):
+        for item in params:
+            found.extend(_find_serial_only_solvers(item))
+    return sorted(set(found))
 
 
 def validate_request(params: Any, ranks: int | None, threads: int | None) -> None:
@@ -87,10 +113,33 @@ def validate_request(params: Any, ranks: int | None, threads: int | None) -> Non
                 f"mpi_ranks={ranks} requires problem_data.parallel_type 'MPI' "
                 f"(case has '{ptype}'); otherwise {ranks} copies of a serial run "
                 "would write the same files")
+        if ranks > 1:
+            bad_solvers = _find_serial_only_solvers(params)
+            if bad_solvers:
+                raise ValueError(
+                    f"Serial-only linear solver(s) {bad_solvers} cannot run with mpi_ranks={ranks}; "
+                    "switch to an MPI solver preset (amgcl_mpi, klu, amesos, aztec, or ml)."
+                )
     elif ptype == "MPI" and not multistage:
         raise ValueError(
             "problem_data.parallel_type is 'MPI': pass mpi_ranks to launch it under "
             "an MPI launcher")
+
+
+def configure_mpi_parameters(
+    params: dict[str, Any],
+    linear_solver_settings: dict[str, Any],
+    partition_in_memory: bool = True,
+) -> dict[str, Any]:
+    """Configure a single-stage ProjectParameters dict for distributed MPI execution."""
+    if cosim.is_cosim(params) or fsi.is_fsi(params) or "stages" in params:
+        raise ValueError("configure_mpi_parameters supports single-stage, single-solver cases only")
+    params.setdefault("problem_data", {})["parallel_type"] = "MPI"
+    solver = params.setdefault("solver_settings", {})
+    if partition_in_memory:
+        solver.setdefault("model_import_settings", {})["partition_in_memory"] = True
+    solver["linear_solver_settings"] = dict(linear_solver_settings)
+    return params
 
 
 def probe_kratos_mpi() -> dict[str, Any]:
