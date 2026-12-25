@@ -10,10 +10,12 @@ from typing import Any
 
 import anyio
 
-from .. import jobs, logparse
+from .. import jobs, logparse, post_analysis
 
 _RESULT_PATTERNS = {
-    "vtk": ("*.vtk", "*.vtu"),
+    "vtk": ("*.vtk", "*.vtu", "*.pvtu"),
+    "ensight": ("*.case",),
+    "xdmf": ("*.xdmf", "*.xmf"),
     "gid": ("*.post.bin", "*.post.res", "*.post.msh"),
     "hdf5": ("*.h5", "*.hdf5"),
     "json": ("*results*.json", "*output*.json"),
@@ -191,5 +193,123 @@ def register(mcp) -> None:
             return await anyio.to_thread.run_sync(lambda: result_series.compare(
                 reference, candidate, variable, mode, association, reference_series, candidate_series,
                 point, entity_index, atol, rtol, time_atol, csv_file))
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    @mcp.tool()
+    async def results_hotspots(
+        file: str,
+        variable: str,
+        top_k: int = 10,
+        mode: str = "abs_max",
+        component: str | int | None = None,
+        min_separation: float = 0.0,
+    ) -> dict[str, Any]:
+        """Return top-k ranked nodal extrema (max, min, or abs_max) of a scalar,
+        vector magnitude, or component in a VTK/VTU result file, with optional
+        minimum spatial separation between reported hot spots."""
+        p = Path(file).expanduser().resolve()
+        if not p.is_file():
+            return {"error": f"{p} does not exist"}
+        try:
+            mesh = await anyio.to_thread.run_sync(_read_mesh, str(p))
+            return await anyio.to_thread.run_sync(
+                lambda: post_analysis.ranked_hotspots(
+                    mesh, variable, top_k=top_k, mode=mode,
+                    component=component, min_separation=min_separation,
+                )
+            )
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    @mcp.tool()
+    async def results_integrate(file: str, variable: str) -> dict[str, Any]:
+        """Integrate a nodal scalar or vector field over all cells of a VTK/VTU
+        result file: returns total_measure (length/area/volume), integral,
+        average, and (on lines/surfaces) surface_flux or normal_resultant."""
+        p = Path(file).expanduser().resolve()
+        if not p.is_file():
+            return {"error": f"{p} does not exist"}
+        try:
+            mesh = await anyio.to_thread.run_sync(_read_mesh, str(p))
+            return await anyio.to_thread.run_sync(lambda: post_analysis.integrate_field(mesh, variable))
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    @mcp.tool()
+    async def results_flow_balance(
+        boundaries: list[dict[str, Any]],
+        velocity_variable: str = "VELOCITY",
+        density: float = 1.0,
+    ) -> dict[str, Any]:
+        """Compute volumetric and mass flow rates across named boundary VTK/VTU
+        files (each entry: {'name', 'file', optional 'sign': 1.0|-1.0}) and
+        report net mass/volumetric imbalance."""
+        try:
+            return await anyio.to_thread.run_sync(
+                lambda: post_analysis.flow_balance(
+                    boundaries, velocity_variable=velocity_variable, density=density,
+                )
+            )
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    @mcp.tool()
+    async def results_combine_load_cases(
+        cases: list[dict[str, Any]],
+        mode: str = "linear",
+        variables: list[str] | None = None,
+        output_file: str | None = None,
+    ) -> dict[str, Any]:
+        """Combine multiple VTK/VTU results on identical meshes: each entry is
+        {'file', optional 'factor': 1.0}; mode is 'linear' (weighted sum),
+        'max', 'min', or 'abs_max' envelope. Optionally writes combined VTU/VTK."""
+        try:
+            return await anyio.to_thread.run_sync(
+                lambda: post_analysis.combine_load_cases(
+                    cases, mode=mode, variables=variables, output_file=output_file,
+                )
+            )
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    @mcp.tool()
+    async def results_limit_check(
+        file: str,
+        variable: str,
+        criterion: str = "threshold",
+        limit: float | None = None,
+        cohesion: float | None = None,
+        friction_angle_deg: float = 30.0,
+    ) -> dict[str, Any]:
+        """Evaluate engineering criteria and safety factors on a VTK/VTU result:
+        criterion is 'threshold' (any scalar/vector vs limit), 'von_mises',
+        'tresca', 'triaxiality', 'mohr_coulomb' (needs cohesion &
+        friction_angle_deg), or 'reinforcement_demand' (principal tensile stress)."""
+        p = Path(file).expanduser().resolve()
+        if not p.is_file():
+            return {"error": f"{p} does not exist"}
+        try:
+            mesh = await anyio.to_thread.run_sync(_read_mesh, str(p))
+            return await anyio.to_thread.run_sync(
+                lambda: post_analysis.limit_check(
+                    mesh, variable, criterion=criterion, limit=limit,
+                    cohesion=cohesion, friction_angle_deg=friction_angle_deg,
+                )
+            )
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    @mcp.tool()
+    async def results_merge_partitions(
+        files: list[str],
+        output_file: str,
+    ) -> dict[str, Any]:
+        """Merge per-rank MPI VTK/VTU partition files into one unified VTU/VTK
+        file for single-file summary, probing, and rendering."""
+        try:
+            return await anyio.to_thread.run_sync(
+                lambda: post_analysis.merge_vtk_partitions(files, output_file)
+            )
         except Exception as exc:
             return {"error": str(exc)}
