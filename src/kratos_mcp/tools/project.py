@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import anyio
 
-from .. import bridge, kratos_env, mdpa as mdpa_mod, project_edit as pe
+from .. import bridge, engineering, kratos_env, mdpa as mdpa_mod, project_edit as pe
 from .scaffold import _case_model_parts, load_linear_solver_presets, load_material_presets
 
 VARIABLE_KEYS = ("variable_name", "output_variables", "nodal_solution_step_data_variables",
@@ -482,3 +482,186 @@ def register(mcp) -> None:
                 notes.append(f"Constitutive law check skipped (no usable Kratos build: {exc})")
         return {"valid": not issues, "issues": issues, "notes": notes,
                 "entries": len(entries), "constitutive_laws": laws}
+
+    # ---------------------------------------------- engineering & authoring
+
+    @mcp.tool()
+    @_errors
+    def project_toggle_process(
+        parameters_file: str,
+        process_list: str,
+        index: int,
+        enabled: bool,
+        stage: str | None = None,
+    ) -> dict[str, Any]:
+        """Enable or disable a process in ProjectParameters.json without deleting
+        it. Disabling moves the block from processes.<process_list>[index] into
+        a sidecar _disabled_processes.<process_list> bucket so Kratos ignores it;
+        re-enabling moves _disabled_processes.<process_list>[index] back to
+        processes.<process_list>. Supports multi-stage files via stage."""
+        path = _path(parameters_file)
+        params = pe.load_json(path)
+        sc = pe.scope(params, stage)
+        active = sc.setdefault("processes", {}).setdefault(process_list, [])
+        disabled_root = sc.setdefault("_disabled_processes", {})
+        disabled = disabled_root.setdefault(process_list, [])
+        if not enabled:
+            if not (0 <= index < len(active)):
+                raise ValueError(f"Active index {index} out of range for {process_list} (len {len(active)})")
+            block = active.pop(index)
+            disabled.append(block)
+            action = "disabled"
+        else:
+            if not (0 <= index < len(disabled)):
+                raise ValueError(f"Disabled index {index} out of range for {process_list} (len {len(disabled)})")
+            block = disabled.pop(index)
+            active.append(block)
+            if not disabled:
+                disabled_root.pop(process_list, None)
+            if not disabled_root:
+                sc.pop("_disabled_processes", None)
+            action = "enabled"
+        pe.save_json(path, params)
+        return {
+            "written_to": str(path),
+            "action": action,
+            "process_list": process_list,
+            "active_count": len(active),
+            "disabled_count": len(sc.get("_disabled_processes", {}).get(process_list, [])),
+            "process": block,
+        }
+
+    @mcp.tool()
+    @_errors
+    def compute_beam_section(
+        shape: str,
+        dimensions: dict[str, float],
+        materials_file: str | None = None,
+        model_part_name: str | None = None,
+        properties_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Compute beam/truss cross-section properties (CROSS_AREA, I22, I33,
+        TORSIONAL_INERTIA, AREA_EFFECTIVE_Y/Z) from standard section dimensions
+        (rectangular, hollow_rectangular/box, circular, pipe, i_beam/h_beam,
+        t_section, l_angle, c_channel). If materials_file and model_part_name
+        are provided, writes the computed variables directly into Materials.json."""
+        result = engineering.compute_beam_section(shape, dimensions)
+        if materials_file and model_part_name:
+            path = _path(materials_file)
+            doc = pe.load_json(path)
+            pe.upsert_material(doc, model_part_name, properties_id=properties_id,
+                               variables=result["variables"])
+            pe.save_json(path, doc)
+            result["written_to"] = str(path)
+        return result
+
+    @mcp.tool()
+    @_errors
+    def compute_rayleigh_damping(
+        f1: float,
+        f2: float,
+        zeta1: float,
+        zeta2: float | None = None,
+        materials_file: str | None = None,
+        model_part_name: str | None = None,
+        properties_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Compute Rayleigh damping coefficients (RAYLEIGH_ALPHA, RAYLEIGH_BETA)
+        from two natural frequencies (Hz) and damping ratios. Optionally writes
+        the coefficients directly into a Materials.json entry."""
+        result = engineering.compute_rayleigh_damping(f1, f2, zeta1, zeta2)
+        if materials_file and model_part_name:
+            path = _path(materials_file)
+            doc = pe.load_json(path)
+            pe.upsert_material(doc, model_part_name, properties_id=properties_id,
+                               variables=result["variables"])
+            pe.save_json(path, doc)
+            result["written_to"] = str(path)
+        return result
+
+    @mcp.tool()
+    @_errors
+    def build_shell_laminate(
+        plies: list[dict[str, Any]],
+        materials_file: str | None = None,
+        model_part_name: str | None = None,
+        properties_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Build a composite shell laminate ply stack (total THICKNESS, symmetry
+        check, SHELL_ORTHOTROPIC_LAYERS) from a list of {thickness, angle_deg,
+        variables?} dicts. Optionally writes into Materials.json."""
+        result = engineering.build_shell_laminate(plies)
+        if materials_file and model_part_name:
+            path = _path(materials_file)
+            doc = pe.load_json(path)
+            pe.upsert_material(doc, model_part_name, properties_id=properties_id,
+                               variables=result["variables"])
+            pe.save_json(path, doc)
+            result["written_to"] = str(path)
+        return result
+
+    @mcp.tool()
+    @_errors
+    def materials_import_freecad(
+        card_file: str,
+        materials_file: str | None = None,
+        model_part_name: str | None = None,
+        constitutive_law: str | None = None,
+        properties_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Import a FreeCAD .FCMat material card, converting engineering units
+        to SI (Pa, kg/m^3, W/m/K, J/kg/K, Pa*s) and deriving DYNAMIC_VISCOSITY
+        = DENSITY * KINEMATIC_VISCOSITY when needed. Optionally upserts into
+        Materials.json when materials_file and model_part_name are given."""
+        cpath = _path(card_file)
+        parsed = engineering.parse_freecad_material_card(cpath.read_text())
+        if materials_file and model_part_name:
+            mpath = _path(materials_file)
+            doc = pe.load_json(mpath) if mpath.is_file() else {"properties": []}
+            pe.upsert_material(doc, model_part_name, properties_id=properties_id,
+                               constitutive_law=constitutive_law,
+                               variables=parsed["variables"])
+            pe.save_json(mpath, doc)
+            parsed["written_to"] = str(mpath)
+        return parsed
+
+    @mcp.tool()
+    @_errors
+    def case_estimate_timestep(
+        mdpa_file: str,
+        velocity: float,
+        courant: float = 0.5,
+        safety: float = 0.8,
+        end_time: float | None = None,
+        output_interval: int = 1,
+        num_fields: int = 2,
+    ) -> dict[str, Any]:
+        """Estimate convective CFL time step dt = safety * courant * h / |U|
+        from an .mdpa mesh, plus flow-through time, step/frame counts, and rough
+        VTK storage size."""
+        mesh = mdpa_mod.read(_path(mdpa_file))
+        return engineering.estimate_timestep(
+            mesh, velocity=velocity, courant=courant, safety=safety,
+            end_time=end_time, output_interval=output_interval, num_fields=num_fields,
+        )
+
+    @mcp.tool()
+    @_errors
+    def case_advise_solver(
+        num_nodes: int,
+        domain_size: int = 2,
+        physics: str = "structural",
+        mpi_ranks: int = 1,
+        has_mkl: bool = False,
+    ) -> dict[str, Any]:
+        """Recommend a linear solver preset based on mesh node count, physics
+        type, domain size, and serial vs MPI parallelism."""
+        advice = engineering.advise_solver(
+            num_nodes=num_nodes, domain_size=domain_size, physics=physics,
+            mpi_ranks=mpi_ranks, has_mkl=has_mkl,
+        )
+        presets = load_linear_solver_presets()
+        preset_key = advice["recommended_preset"]
+        if preset_key in presets:
+            advice["linear_solver_settings"] = presets[preset_key]["settings"]
+        return advice
