@@ -3,6 +3,13 @@
 Notable changes to Kratos MCP Server. Historical entries are reconstructed
 from repository tags and diffs; dates are the tagged commits' dates.
 
+## Unreleased
+
+### Security
+
+- **Vite 6.4.6** in the docs toolchain (GHSA-p4f5-76q4-ffq7, remote code
+  execution through a network-exposed dev server).
+
 ## 0.11.0 — 2026-12-25
 
 ### Added
